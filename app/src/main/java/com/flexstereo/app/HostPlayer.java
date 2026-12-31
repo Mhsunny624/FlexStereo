@@ -17,8 +17,8 @@ final class HostPlayer implements AudioOut.Source {
     private int lastRate = 44100, test;
     volatile boolean playing;
     volatile String error = "";
-    List<Song> songs = new ArrayList<>();
-    int index = -1;
+    /** Use only while holding this player's lock. */
+    final PlayQueue<Song> queue = new PlayQueue<>();
     volatile boolean swapped;
     volatile float hostVolume, peerVolume;
     volatile boolean sameVolume = true;
@@ -34,7 +34,7 @@ final class HostPlayer implements AudioOut.Source {
 
     void sendSettings() { link.sendSettings(swapped ? 0 : 1, peerVolume, Math.max(0, -delay)); }
 
-    synchronized Song song() { return index >= 0 && index < songs.size() ? songs.get(index) : null; }
+    synchronized Song song() { return queue.current(); }
     synchronized int testMode() { return playing ? test : 0; }
 
     synchronized long positionMs() {
@@ -43,11 +43,19 @@ final class HostPlayer implements AudioOut.Source {
         return baseMs + Math.max(0, (System.nanoTime() - s.startNs) / 1_000_000);
     }
 
-    synchronized void play(int i) {
-        if (songs.isEmpty()) return;
-        index = Math.floorMod(i, songs.size());
+    synchronized void play(List<Song> list, int start) {
+        if (list.isEmpty()) return;
+        queue.set(list, start);
         begin(0);
     }
+    synchronized void jump(int i) { if (queue.jump(i)) begin(0); }
+    synchronized void next() { if (queue.next(false)) begin(0); }
+    synchronized void previous() {
+        if (song() == null) return;
+        if (positionMs() < 4000) queue.previous();
+        begin(0);
+    }
+    synchronized void add(Song s, boolean next) { queue.insert(s, next); }
 
     synchronized void seek(long ms) {
         if (song() == null) return;
@@ -56,8 +64,7 @@ final class HostPlayer implements AudioOut.Source {
 
     synchronized void toggle() {
         if (playing) pause();
-        else if (song() == null) play(0);
-        else begin(resumeMs);
+        else if (song() != null) begin(resumeMs);
     }
 
     synchronized void pause() {
@@ -90,7 +97,10 @@ final class HostPlayer implements AudioOut.Source {
         Stream s = stream;
         if (!playing || s == null || endFrame < 0) return;
         double frame = (System.nanoTime() - s.startNs) * (double) s.rate / 1e9;
-        if (frame > endFrame + s.rate * (0.4 + Math.abs(delay) / 1000.0)) play(index + 1);
+        if (frame > endFrame + s.rate * (0.4 + Math.abs(delay) / 1000.0)) {
+            if (queue.next(true)) begin(0);
+            else { halt(); resumeMs = 0; }
+        }
     }
 
     synchronized void close() { halt(); }
@@ -156,12 +166,7 @@ final class HostPlayer implements AudioOut.Source {
         MediaCodec codec = null;
         try {
             ex.setDataSource(context, song.uri, null);
-            MediaFormat format = null;
-            for (int i = 0; i < ex.getTrackCount() && format == null; i++) {
-                MediaFormat f = ex.getTrackFormat(i);
-                String mime = f.getString(MediaFormat.KEY_MIME);
-                if (mime != null && mime.startsWith("audio/")) { ex.selectTrack(i); format = f; }
-            }
+            MediaFormat format = selectAudio(ex);
             if (format == null) throw new java.io.IOException("no audio");
             if (fromMs > 0) ex.seekTo(fromMs * 1000, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
             codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
@@ -211,7 +216,16 @@ final class HostPlayer implements AudioOut.Source {
         }
     }
 
-    private static short[] stereo(ByteBuffer b, MediaCodec.BufferInfo info, MediaFormat f) {
+    static MediaFormat selectAudio(MediaExtractor ex) {
+        for (int i = 0; i < ex.getTrackCount(); i++) {
+            MediaFormat f = ex.getTrackFormat(i);
+            String mime = f.getString(MediaFormat.KEY_MIME);
+            if (mime != null && mime.startsWith("audio/")) { ex.selectTrack(i); return f; }
+        }
+        return null;
+    }
+
+    static short[] stereo(ByteBuffer b, MediaCodec.BufferInfo info, MediaFormat f) {
         int ch = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
         boolean isFloat = f.containsKey(MediaFormat.KEY_PCM_ENCODING)
                 && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT;

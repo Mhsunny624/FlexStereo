@@ -3,7 +3,9 @@ package com.flexstereo.app;
 import android.app.*;
 import android.content.*;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
 import android.media.*;
+import android.media.session.*;
 import android.net.wifi.WifiManager;
 import android.os.*;
 
@@ -18,6 +20,11 @@ public final class StereoService extends Service {
     ClientLink client;
     AudioOut out;
     private VolumeControl volume;
+    private MediaSession session;
+    private Song shownSong;
+    private Bitmap sessionArt;
+    private boolean shownPlaying;
+    private long shownPos = -10000, shownAt;
     private float appliedVolume = -1;
     private PowerManager.WakeLock wake;
     private WifiManager.WifiLock wifi;
@@ -28,6 +35,7 @@ public final class StereoService extends Service {
         @Override public void run() {
             if (player != null) player.tick();
             pollVolume();
+            updateSession();
             handler.postDelayed(this, 200);
         }
     };
@@ -38,8 +46,9 @@ public final class StereoService extends Service {
     @Override public IBinder onBind(Intent i) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (instance != null && intent != null && intent.getAction() != null) { control(intent.getAction()); return START_NOT_STICKY; }
         showNotification();
-        if (intent == null) { stopSelf(); return START_NOT_STICKY; }
+        if (intent == null || intent.getStringExtra(ROLE) == null) { stopSelf(); return START_NOT_STICKY; }
         if (instance != null) return START_NOT_STICKY;
         startError = "";
         String role = intent.getStringExtra(ROLE);
@@ -52,6 +61,8 @@ public final class StereoService extends Service {
             SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
             player.delay = sp.getInt("delay", 0);
             player.swapped = sp.getBoolean("swapped", false);
+            player.queue.setShuffle(sp.getBoolean("shuffle", false));
+            player.queue.repeat = sp.getInt("repeat", PlayQueue.OFF);
             player.sameVolume = sp.getBoolean("sameVolume", true);
             volume = new VolumeControl(device(), true);
             player.hostVolume = player.peerVolume = volume.current();
@@ -63,6 +74,7 @@ public final class StereoService extends Service {
                 return START_NOT_STICKY;
             }
             out = new AudioOut(player);
+            startSession();
         } else {
             String a = intent.getStringExtra(ADDRESS);
             client = new ClientLink(Build.MODEL, a == null ? "" : a);
@@ -159,16 +171,86 @@ public final class StereoService extends Service {
 
     void saveSettings() {
         getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("delay", player.delay).putBoolean("swapped", player.swapped)
-                .putBoolean("sameVolume", player.sameVolume).apply();
+                .putBoolean("sameVolume", player.sameVolume)
+                .putBoolean("shuffle", player.queue.shuffle()).putInt("repeat", player.queue.repeat).apply();
         player.sendSettings();
+    }
+
+    private void control(String action) {
+        if (player == null) return;
+        switch (action) {
+            case "toggle": requestFocus(); player.toggle(); break;
+            case "next": requestFocus(); player.next(); break;
+            case "previous": requestFocus(); player.previous(); break;
+        }
+    }
+
+    private void startSession() {
+        session = new MediaSession(this, "FlexStereo");
+        session.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { if (!player.playing) control("toggle"); }
+            @Override public void onPause() { if (player.playing) player.pause(); }
+            @Override public void onStop() { onPause(); }
+            @Override public void onSkipToNext() { control("next"); }
+            @Override public void onSkipToPrevious() { control("previous"); }
+            @Override public void onSeekTo(long ms) { player.seek(ms); }
+        }, handler);
+        session.setActive(true);
+    }
+
+    /** Keeps the notification and lock screen in step with the player. */
+    private void updateSession() {
+        if (session == null) return;
+        Song song = player.song();
+        boolean playing = player.playing && player.testMode() == 0;
+        long pos = player.positionMs(), now = SystemClock.elapsedRealtime();
+        long expected = shownPos + (shownPlaying ? now - shownAt : 0);
+        if (song == shownSong && playing == shownPlaying && Math.abs(pos - expected) < 1500) return;
+        boolean changed = song != shownSong;
+        shownSong = song; shownPlaying = playing; shownPos = pos; shownAt = now;
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SEEK_TO
+                        | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, playing ? 1 : 0).build());
+        if (changed) {
+            sessionArt = null;
+            if (song != null) Art.load(this, song, 512, b -> {
+                if (session == null || shownSong != song || b == null) return;
+                sessionArt = b;
+                setMetadata(song);
+                showNotification();
+            });
+            setMetadata(song);
+        }
+        showNotification();
+    }
+
+    private void setMetadata(Song s) {
+        MediaMetadata.Builder m = new MediaMetadata.Builder();
+        if (s != null) m.putString(MediaMetadata.METADATA_KEY_TITLE, s.title).putString(MediaMetadata.METADATA_KEY_ARTIST, s.artist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, s.album).putLong(MediaMetadata.METADATA_KEY_DURATION, s.durationMs);
+        if (sessionArt != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, sessionArt);
+        session.setMetadata(m.build());
+    }
+
+    private Notification.Action action(int icon, String label, String name) {
+        PendingIntent p = PendingIntent.getService(this, 0, new Intent(this, StereoService.class).setAction(name), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, p).build();
     }
 
     private void showNotification() {
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel("play", "Playback", NotificationManager.IMPORTANCE_LOW));
-        Notification n = new Notification.Builder(this, "play").setSmallIcon(R.drawable.ic_note)
+        Notification.Builder b = new Notification.Builder(this, "play").setSmallIcon(R.drawable.ic_note)
                 .setContentTitle("FlexStereo is running").setContentText("Tap to open").setOngoing(true)
-                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE));
+        if (session != null && shownSong != null) b.setContentTitle(shownSong.title).setContentText(shownSong.artist).setLargeIcon(sessionArt)
+                .setVisibility(Notification.VISIBILITY_PUBLIC).setShowWhen(false)
+                .addAction(action(R.drawable.ic_prev, "Previous", "previous"))
+                .addAction(action(shownPlaying ? R.drawable.ic_pause : R.drawable.ic_play, shownPlaying ? "Pause" : "Play", "toggle"))
+                .addAction(action(R.drawable.ic_next, "Next", "next"))
+                .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+        Notification n = b.build();
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         else startForeground(1, n);
     }
@@ -181,6 +263,7 @@ public final class StereoService extends Service {
             wake.release(); wifi.release(); multicast.release();
             getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
         }
+        if (session != null) { session.release(); session = null; }
         if (out != null) out.stop();
         if (player != null) player.close();
         if (hostLink != null) hostLink.stop();
