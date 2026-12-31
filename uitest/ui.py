@@ -48,7 +48,7 @@ def peer():
             elif t not in (3,5): fails.append('bad message %d'%t); return
     except Exception as e: print('peer',e)
 def open_app(): sh('am','start','-n','com.flexstereo.app/.MainActivity'); time.sleep(4)
-open_app(); shot('01-start'); tap('Need help connecting?'); shot('01b-help'); tap('Close',False)
+open_app(); shot('01-start'); tap('Need help connecting?'); shot('01b-help'); tap('CLOSE') if find('CLOSE') else tap('Close')
 tap('Host'); time.sleep(3); see('Recently added'); shot('02-home-new')
 subprocess.run(['adb','forward','tcp:45870','tcp:45870']); threading.Thread(target=peer,daemon=True).start(); time.sleep(3)
 tap('Library'); see('Blue Harbour'); shot('03-songs'); tap('Albums'); time.sleep(1); shot('04-albums'); tap('Tidelines'); shot('05-album'); tap('Play these songs'); time.sleep(6); see('Pause'); shot('06-mini')
