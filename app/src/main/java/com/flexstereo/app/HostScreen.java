@@ -41,7 +41,7 @@ final class HostScreen {
     private final Rows adapter = new Rows();
     // Views
     private FrameLayout root;
-    private View player;
+    private View player, behind;
     private boolean playerOpen;
     private LinearLayout tabBar, groupBar, header, searchBar, mini;
     private TextView groupTitle, empty, connection, miniTitle, miniArtist, title, artist, album, elapsed, total, leftChip, rightChip;
@@ -77,7 +77,9 @@ final class HostScreen {
         close();
         root = new FrameLayout(a);
         root.setBackgroundColor(Ui.BG);
-        root.addView(buildLibrary());
+        behind = buildLibrary();
+        root.addView(behind);
+        behind.setVisibility(playerOpen ? View.INVISIBLE : View.VISIBLE);
         player = buildPlayer();
         root.addView(player);
         player.setVisibility(playerOpen ? View.VISIBLE : View.GONE);
@@ -272,9 +274,16 @@ final class HostScreen {
             player.setVisibility(View.VISIBLE);
             player.setTranslationY(root.getHeight());
         }
+        behind.setVisibility(View.VISIBLE);
         View v = player;
         player.animate().translationY(on ? 0 : root.getHeight()).setDuration(240)
-                .withEndAction(() -> { if (!playerOpen && v == player) v.setVisibility(View.GONE); }).start();
+                .withEndAction(() -> { if (v == player) settle(); }).start();
+    }
+
+    /** Hides whichever layer is covered, so it can't be drawn, tapped or read out. */
+    private void settle() {
+        Ui.show(player, playerOpen);
+        behind.setVisibility(playerOpen ? View.INVISIBLE : View.VISIBLE);
     }
 
     /** Sideways swipe changes song, downward swipe closes the player. */
@@ -288,7 +297,7 @@ final class HostScreen {
                 case MotionEvent.ACTION_MOVE:
                     if (axis == 0 && Math.max(Math.abs(dx), Math.abs(dy)) > ui.dp(12)) axis = Math.abs(dx) > Math.abs(dy) ? 1 : 2;
                     if (axis == 1) { v.setTranslationX(dx); v.setAlpha(1 - Math.min(0.7f, Math.abs(dx) / v.getWidth())); }
-                    if (axis == 2) player.setTranslationY(Math.max(0, dy));
+                    if (axis == 2) { behind.setVisibility(View.VISIBLE); player.setTranslationY(Math.max(0, dy)); }
                     return true;
                 case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
                     boolean up = e.getActionMasked() == MotionEvent.ACTION_UP;
@@ -306,8 +315,8 @@ final class HostScreen {
                             playerOpen = false;
                             View page = player;
                             page.animate().translationY(root.getHeight()).setDuration(180)
-                                    .withEndAction(() -> { if (!playerOpen) page.setVisibility(View.GONE); }).start();
-                        } else player.animate().translationY(0).setDuration(180).start();
+                                    .withEndAction(() -> { if (page == player) settle(); }).start();
+                        } else player.animate().translationY(0).setDuration(180).withEndAction(HostScreen.this::settle).start();
                     }
                     return true;
             }

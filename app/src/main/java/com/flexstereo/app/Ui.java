@@ -47,6 +47,8 @@ final class Ui {
     Button button(String s, View.OnClickListener l) {
         Button b = new Button(c);
         b.setText(s); b.setAllCaps(false); b.setOnClickListener(l);
+        b.setStateListAnimator(null);
+        b.setBackground(new InsetDrawable(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x40FFFFFF), round(0xFF33434A, 12), null), dp(3)));
         return b;
     }
     ImageButton icon(int res, String label, int size, View.OnClickListener l) {
