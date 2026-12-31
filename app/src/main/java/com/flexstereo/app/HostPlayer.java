@@ -20,7 +20,8 @@ final class HostPlayer implements AudioOut.Source {
     List<Song> songs = new ArrayList<>();
     int index = -1;
     volatile boolean swapped;
-    volatile float hostVolume = 1, peerVolume = 1;
+    volatile float hostVolume, peerVolume;
+    volatile boolean sameVolume = true;
     /** Positive delays this phone's speaker, negative delays the other one. */
     volatile int delay;
 
@@ -29,7 +30,6 @@ final class HostPlayer implements AudioOut.Source {
     @Override public Stream stream() { return stream; }
     @Override public long clockOffsetNs() { return 0; }
     @Override public int channel() { return swapped ? 1 : 0; }
-    @Override public float volume() { return hostVolume; }
     @Override public int delayMs() { return Math.max(0, delay); }
 
     void sendSettings() { link.sendSettings(swapped ? 0 : 1, peerVolume, Math.max(0, -delay)); }

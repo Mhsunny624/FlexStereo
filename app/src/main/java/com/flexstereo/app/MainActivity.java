@@ -17,8 +17,8 @@ public final class MainActivity extends Activity {
     private static final int DIM = 0xFF9AA5AB;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private String screen = "";
-    private TextView status, now, time, delayText, detail;
-    private SeekBar seek, delayBar;
+    private TextView hostVolumeText, peerVolumeText, status, now, time, delayText, detail;
+    private SeekBar hostVolume, peerVolume, seek, delayBar;
     private Button updateButton, playButton, swap, clicks, sides;
     private ArrayAdapter<Song> adapter;
     private boolean dragging;
@@ -69,6 +69,14 @@ public final class MainActivity extends Activity {
         if (test != 0) pos = 0;
         if (!dragging) { seek.setMax((int) Math.max(1, dur)); seek.setProgress((int) pos); time.setText(clock(pos) + " / " + clock(dur)); }
         detail.setText(sync);
+        int hv = Math.round(p.hostVolume * 100), pv = Math.round(p.peerVolume * 100);
+        hostVolumeText.setText((p.sameVolume ? "Volume on both phones: " : "This phone: ") + hv + "%");
+        peerVolumeText.setText("Other phone: " + pv + "%");
+        int separate = p.sameVolume ? View.GONE : View.VISIBLE;
+        peerVolumeText.setVisibility(separate);
+        peerVolume.setVisibility(separate);
+        if (!hostVolume.isPressed()) hostVolume.setProgress(hv);
+        if (!peerVolume.isPressed()) peerVolume.setProgress(pv);
     }
 
     private static String clock(long ms) { return String.format(Locale.US, "%d:%02d", ms / 60000, ms / 1000 % 60); }
@@ -129,6 +137,17 @@ public final class MainActivity extends Activity {
         playButton = button("Play", v -> { s.requestFocus(); p.toggle(); });
         c.addView(row(button("Previous", v -> p.play(p.index - 1)), playButton, button("Next", v -> p.play(p.index + 1))));
 
+        CheckBox same = new CheckBox(this);
+        same.setText("Same volume on both phones");
+        same.setChecked(p.sameVolume);
+        same.setOnCheckedChangeListener((v, on) -> s.setSameVolume(on));
+        c.addView(same);
+        hostVolumeText = text("", 14, Color.WHITE);
+        hostVolume = slider(100, Math.round(p.hostVolume * 100), v -> s.changeHostVolume(v / 100f), "Volume");
+        peerVolumeText = text("", 14, Color.WHITE);
+        peerVolume = slider(100, Math.round(p.peerVolume * 100), v -> s.changePeerVolume(v / 100f), "Other phone's volume");
+        c.addView(hostVolumeText); c.addView(hostVolume); c.addView(peerVolumeText); c.addView(peerVolume);
+
         ListView list = new ListView(this);
         LinearLayout tune = new LinearLayout(this);
         tune.setOrientation(LinearLayout.VERTICAL);
@@ -157,10 +176,6 @@ public final class MainActivity extends Activity {
         tune.addView(delayBar);
         tune.addView(row(button("−5 ms", v -> nudge(s, -5)), button("Reset", v -> nudge(s, -p.delay)), button("+5 ms", v -> nudge(s, 5))));
         showDelay(p.delay);
-        tune.addView(text("Volume: this phone's speaker", 14, DIM));
-        tune.addView(slider(100, Math.round(p.hostVolume * 100), v -> { p.hostVolume = v / 100f; s.saveSettings(); }, "This speaker's volume"));
-        tune.addView(text("Volume: other speaker", 14, DIM));
-        tune.addView(slider(100, Math.round(p.peerVolume * 100), v -> { p.peerVolume = v / 100f; s.saveSettings(); }, "Other speaker's volume"));
         detail = text("", 12, DIM);
         tune.addView(detail);
 

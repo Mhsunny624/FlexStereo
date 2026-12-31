@@ -10,7 +10,9 @@ final class ClientLink {
     final ClockSync clock = new ClockSync();
     volatile Stream stream;
     volatile int channel = 1, delayMs;
-    volatile float volume = 1;
+    /** Volume asked for by the host, or -1 before it has said. */
+    volatile float volume = -1;
+    private final java.util.concurrent.atomic.AtomicInteger report = new java.util.concurrent.atomic.AtomicInteger(-1);
     volatile String status = "Searching for the host…";
     private final String name, fixedAddress;
     private volatile boolean running = true;
@@ -19,6 +21,8 @@ final class ClientLink {
 
     /** @param address host IP, or empty to search for it */
     ClientLink(String name, String address) { this.name = name; fixedAddress = address; }
+
+    void reportVolume(float v) { report.set(Math.round(v * 100)); }
 
     void start() { new Thread(this::loop, "client").start(); }
 
@@ -68,6 +72,8 @@ final class ClientLink {
             out.writeUTF(Net.MAGIC);
             out.writeUTF(name);
             clock.reset();
+            volume = -1;
+            report.set(-1);
             new Thread(() -> clockLoop(u, host, s, out), "clock").start();
             status = "Connected";
             read(new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536)));
@@ -82,6 +88,8 @@ final class ClientLink {
             try {
                 long now = System.nanoTime();
                 if (now - beat > 1_000_000_000L) { out.writeByte(0); beat = now; }
+                int v = report.getAndSet(-1);
+                if (v >= 0) out.writeByte(v + 1);
             } catch (IOException e) { return; }
             try {
                 long sent = System.nanoTime();

@@ -9,7 +9,11 @@ import java.util.concurrent.*;
 
 /** Host side: announces itself, answers clock requests and sends audio to one second phone. */
 final class HostLink {
-    interface Listener { void onJoined(); }
+    interface Listener {
+        void onJoined();
+        /** The second phone's own volume was changed. */
+        default void onVolume(float v) { }
+    }
 
     private final Listener listener;
     private final String name;
@@ -150,7 +154,10 @@ final class HostLink {
                 peer = this;
                 new Thread(this::writeLoop, "peer-out").start();
                 listener.onJoined();
-                while (running) in.readByte();
+                while (running) {
+                    int b = in.readByte(); // 0 is a heartbeat, 1 to 101 is volume 0 to 100%
+                    if (b > 0 && b <= 101 && peer == this) listener.onVolume((b - 1) / 100f);
+                }
             } catch (IOException ignored) {
             } finally { close(); }
         }
