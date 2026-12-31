@@ -1,0 +1,135 @@
+package com.flexstereo.app;
+
+import java.io.*;
+import java.net.*;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+
+/** Second phone: finds the host, follows its clock and receives audio. Reconnects by itself. */
+final class ClientLink {
+    final ClockSync clock = new ClockSync();
+    volatile Stream stream;
+    volatile int channel = 1, delayMs;
+    volatile float volume = 1;
+    volatile String status = "Searching for the host…";
+    private final String name, fixedAddress;
+    private volatile boolean running = true;
+    private volatile Socket socket;
+    private volatile DatagramSocket search, ping;
+
+    /** @param address host IP, or empty to search for it */
+    ClientLink(String name, String address) { this.name = name; fixedAddress = address; }
+
+    void start() { new Thread(this::loop, "client").start(); }
+
+    void stop() { running = false; stream = null; Net.close(socket); Net.close(search); Net.close(ping); }
+
+    private void loop() {
+        while (running) {
+            try {
+                InetAddress host;
+                if (fixedAddress.isEmpty()) {
+                    status = "Searching for the host…";
+                    host = find();
+                } else host = InetAddress.getByName(fixedAddress);
+                status = "Connecting…";
+                session(host);
+            } catch (IOException e) {
+                if (running) status = "Can't reach the host. Trying again…";
+            }
+            stream = null;
+            if (running) Net.sleep(1000);
+        }
+    }
+
+    private InetAddress find() throws IOException {
+        try (DatagramSocket s = new DatagramSocket(null)) {
+            search = s;
+            s.setReuseAddress(true);
+            s.bind(new InetSocketAddress(Net.BEACON));
+            byte[] b = new byte[256];
+            while (running) {
+                DatagramPacket p = new DatagramPacket(b, b.length);
+                s.receive(p);
+                if (new String(b, 0, p.getLength(), StandardCharsets.UTF_8).startsWith(Net.MAGIC + "|")) return p.getAddress();
+            }
+            throw new IOException("stopped");
+        }
+    }
+
+    private void session(InetAddress host) throws IOException {
+        try (Socket s = new Socket(); DatagramSocket u = new DatagramSocket()) {
+            socket = s; ping = u;
+            if (!running) return;
+            s.connect(new InetSocketAddress(host, Net.TCP), 4000);
+            s.setTcpNoDelay(true);
+            s.setSoTimeout(6000);
+            DataOutputStream out = new DataOutputStream(s.getOutputStream());
+            out.writeUTF(Net.MAGIC);
+            out.writeUTF(name);
+            clock.reset();
+            new Thread(() -> clockLoop(u, host, s, out), "clock").start();
+            status = "Connected";
+            read(new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536)));
+        }
+    }
+
+    private void clockLoop(DatagramSocket u, InetAddress host, Socket s, DataOutputStream out) {
+        byte[] b = new byte[16];
+        try { u.setSoTimeout(300); } catch (SocketException e) { return; }
+        long beat = 0;
+        while (running && !s.isClosed()) {
+            try {
+                long now = System.nanoTime();
+                if (now - beat > 1_000_000_000L) { out.writeByte(0); beat = now; }
+            } catch (IOException e) { return; }
+            try {
+                long sent = System.nanoTime();
+                ByteBuffer.wrap(b).putLong(0, sent).putLong(8, 0);
+                u.send(new DatagramPacket(b, 16, host, Net.CLOCK));
+                DatagramPacket r = new DatagramPacket(b, 16);
+                u.receive(r);
+                long got = System.nanoTime();
+                ByteBuffer v = ByteBuffer.wrap(b);
+                if (v.getLong(0) == sent) clock.add(sent, v.getLong(8), got);
+            } catch (IOException ignored) { }
+            Net.sleep(clock.ready() ? 500 : 40);
+        }
+    }
+
+    private void read(DataInputStream in) throws IOException {
+        byte[] raw = new byte[Net.MAX_FRAMES * 4];
+        short[] pcm = new short[Net.MAX_FRAMES * 2];
+        while (running) {
+            switch (in.readByte()) {
+                case Net.START: {
+                    int epoch = in.readInt(), rate = in.readInt();
+                    long t = in.readLong();
+                    if (rate < 4000 || rate > 192000) throw new IOException("bad rate");
+                    stream = new Stream(epoch, rate, t, in.readUTF());
+                    break;
+                }
+                case Net.PCM: {
+                    int epoch = in.readInt();
+                    long frame = in.readLong();
+                    int n = in.readInt();
+                    if (n < 0 || n > Net.MAX_FRAMES || frame < 0) throw new IOException("bad audio");
+                    in.readFully(raw, 0, n * 4);
+                    ByteBuffer.wrap(raw).asShortBuffer().get(pcm, 0, n * 2);
+                    Stream s = stream;
+                    if (s != null && s.epoch == epoch) s.buffer.write(frame, pcm, n);
+                    break;
+                }
+                case Net.STOP: stream = null; break;
+                case Net.SETTINGS: {
+                    channel = Math.max(0, Math.min(2, in.readInt()));
+                    volume = Math.max(0, Math.min(1, in.readFloat()));
+                    delayMs = Math.max(0, Math.min(1000, in.readInt()));
+                    break;
+                }
+                case Net.PING: break;
+                default: throw new IOException("bad message");
+            }
+        }
+    }
+}
