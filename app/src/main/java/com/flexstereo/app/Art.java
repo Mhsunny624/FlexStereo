@@ -58,23 +58,4 @@ final class Art {
         } catch (RuntimeException e) { return null; }
         finally { try { r.release(); } catch (Exception ignored) { } }
     }
-
-    /** A dark background colour that suits the picture. */
-    static int tint(Bitmap b) {
-        if (b == null) return 0xFF24403D;
-        if (b.getConfig() == null || Build.VERSION.SDK_INT >= 26 && b.getConfig() == Bitmap.Config.HARDWARE) b = b.copy(Bitmap.Config.ARGB_8888, false);
-        Bitmap t = Bitmap.createScaledBitmap(b, 12, 12, true);
-        float[] hsv = new float[3];
-        double r = 0, g = 0, bl = 0, w = 0;
-        for (int i = 0; i < 144; i++) {
-            int c = t.getPixel(i % 12, i / 12);
-            Color.colorToHSV(c, hsv);
-            double k = 0.05 + hsv[1] * hsv[2];
-            r += k * Color.red(c); g += k * Color.green(c); bl += k * Color.blue(c); w += k;
-        }
-        Color.colorToHSV(Color.rgb((int) (r / w), (int) (g / w), (int) (bl / w)), hsv);
-        hsv[1] = Math.min(hsv[1], 0.65f);
-        hsv[2] = 0.36f;
-        return Color.HSVToColor(hsv);
-    }
 }

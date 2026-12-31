@@ -18,17 +18,14 @@ final class WaveView extends View {
     void setProgress(float p) { if (!dragging && p != progress) { progress = p; invalidate(); } }
 
     @Override protected void onDraw(Canvas c) {
-        int n = Waveform.BARS;
-        float w = getWidth() / (float) n, mid = getHeight() / 2f, d = getResources().getDisplayMetrics().density;
+        int n = Waveform.BARS / 2;
+        float gap = getWidth() / (float) n, w = gap * 0.62f, mid = getHeight() / 2f, d = getResources().getDisplayMetrics().density;
         for (int i = 0; i < n; i++) {
-            float level = bars == null ? 0 : (float) Math.pow(bars[i], 0.8);
-            float h = Math.max(1.5f * d, level * (mid - 2 * d));
-            paint.setColor((i + 0.5f) / n <= progress ? 0xFFFFFFFF : 0x55FFFFFF);
-            c.drawRoundRect(i * w + w * 0.18f, mid - h, (i + 1) * w - w * 0.18f, mid + h, w * 0.3f, w * 0.3f, paint);
+            float level = bars == null ? 0 : (float) Math.pow(Math.max(bars[i * 2], bars[i * 2 + 1]), 0.9);
+            float h = Math.max(2.5f * d, level * (mid - d)), x = i * gap + (gap - w) / 2;
+            paint.setColor((i + 0.5f) / n <= progress ? Ui.ACCENT : 0x5CFFFFFF);
+            c.drawRoundRect(x, mid - h, x + w, mid + h, w / 2, w / 2, paint);
         }
-        paint.setColor(0xFF5EC8B8);
-        float x = progress * getWidth();
-        c.drawRoundRect(x - d, 0, x + d, getHeight(), d, d, paint);
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {

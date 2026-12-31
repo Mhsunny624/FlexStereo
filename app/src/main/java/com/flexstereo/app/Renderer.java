@@ -11,8 +11,10 @@ final class Renderer {
     private float[] in = new float[0];
     volatile double errorMs;
     volatile int jumps;
+    /** Loudness of the latest sound, 0 to 1, for the moving speaker picture. */
+    volatile float level;
 
-    void reset() { epoch = -1; }
+    void reset() { epoch = -1; level = 0; }
 
     /** @param heardNs when the first output frame will be heard, on the host clock, minus this speaker's delay */
     void render(Stream s, double heardNs, short[] out, int frames, int channel, float volume) {
@@ -31,14 +33,17 @@ final class Renderer {
         if (in.length < need) in = new float[need + 16];
         s.buffer.read(first, in, need, channel);
         double p = pos - first;
+        float peak = 0;
         for (int i = 0; i < frames; i++, p += step) {
             int k = (int) p;
             float f = (float) (p - k);
             float v = (in[k] + (in[k + 1] - in[k]) * f) * volume;
+            peak = Math.max(peak, Math.abs(v));
             short o = (short) Math.max(-32768, Math.min(32767, Math.round(v)));
             out[i * 2] = o;
             out[i * 2 + 1] = o;
         }
+        level = Math.min(1, peak / 32768f);
         pos += frames * step;
     }
 }

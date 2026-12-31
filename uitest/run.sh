@@ -8,6 +8,6 @@ i=0; for s in "Blue Harbour|Mina Vale|Tidelines|0x1E5FA8" "Copper Rain|Mina Vale
 done
 ffmpeg -v error -y -f lavfi -i "sine=440:d=20" -metadata title="No Cover" plain.m4a; adb push plain.m4a /sdcard/Music/
 adb shell content call --method scan_volume --uri content://media --arg external_primary; sleep 5
-python3 uitest/ui.py; R=$?
-adb logcat -d | grep -E "AndroidRuntime|FlexStereo|flexstereo" | tail -60 > shots/log.txt
+cp c.jpg art.jpg; python3 uitest/ui.py; R=$?
+adb logcat -d | grep -E "AndroidRuntime: |FATAL|lexstereo" | grep -vE "uiautomator|RuntimeInit|boot image|leak|Calling main|Shutting" | tail -80 > shots/log.txt
 exit $R

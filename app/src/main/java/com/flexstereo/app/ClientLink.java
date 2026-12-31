@@ -14,6 +14,11 @@ final class ClientLink {
     volatile float volume = -1;
     private final java.util.concurrent.atomic.AtomicInteger report = new java.util.concurrent.atomic.AtomicInteger(-1);
     volatile String status = "Searching for the host…";
+    /** What the host is playing; null until it has said. */
+    volatile String title, artist;
+    volatile byte[] art;
+    volatile boolean playing;
+    private volatile DataOutputStream commands;
     private final String name, fixedAddress;
     private volatile boolean running = true;
     private volatile Socket socket;
@@ -23,6 +28,14 @@ final class ClientLink {
     ClientLink(String name, String address) { this.name = name; fixedAddress = address; }
 
     void reportVolume(float v) { report.set(Math.round(v * 100)); }
+
+    /** 0 play or pause, 1 next, 2 previous. */
+    void command(int c) {
+        DataOutputStream o = commands;
+        if (o != null) new Thread(() -> { try { write(o, Net.COMMAND + c); } catch (IOException ignored) { } }).start();
+    }
+    private static void write(DataOutputStream o, int b) throws IOException { synchronized (o) { o.writeByte(b); } }
+    boolean connected() { return commands != null; }
 
     void start() { new Thread(this::loop, "client").start(); }
 
@@ -42,6 +55,8 @@ final class ClientLink {
                 if (running) status = "Can't reach the host. Trying again…";
             }
             stream = null;
+            commands = null;
+            playing = false;
             if (running) Net.sleep(1000);
         }
     }
@@ -71,6 +86,10 @@ final class ClientLink {
             DataOutputStream out = new DataOutputStream(s.getOutputStream());
             out.writeUTF(Net.MAGIC);
             out.writeUTF(name);
+            title = artist = null;
+            art = null;
+            write(out, Net.MODERN);
+            commands = out;
             clock.reset();
             volume = -1;
             report.set(-1);
@@ -87,9 +106,9 @@ final class ClientLink {
         while (running && !s.isClosed()) {
             try {
                 long now = System.nanoTime();
-                if (now - beat > 1_000_000_000L) { out.writeByte(0); beat = now; }
+                if (now - beat > 1_000_000_000L) { write(out, 0); beat = now; }
                 int v = report.getAndSet(-1);
-                if (v >= 0) out.writeByte(v + 1);
+                if (v >= 0) write(out, v + 1);
             } catch (IOException e) { return; }
             try {
                 long sent = System.nanoTime();
@@ -133,6 +152,16 @@ final class ClientLink {
                     channel = Math.max(0, Math.min(2, in.readInt()));
                     volume = Math.max(0, Math.min(1, in.readFloat()));
                     delayMs = Math.max(0, Math.min(1000, in.readInt()));
+                    break;
+                }
+                case Net.SONG: title = in.readUTF(); artist = in.readUTF(); art = null; break;
+                case Net.STATE: playing = in.readBoolean(); break;
+                case Net.ART: {
+                    int n = in.readInt();
+                    if (n < 0 || n > Net.MAX_ART) throw new IOException("bad art");
+                    byte[] b = new byte[n];
+                    in.readFully(b);
+                    art = b;
                     break;
                 }
                 case Net.PING: break;

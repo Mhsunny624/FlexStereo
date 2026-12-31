@@ -56,6 +56,8 @@ public final class StereoService extends Service {
             hostLink = new HostLink(Build.MODEL, new HostLink.Listener() {
                 @Override public void onJoined() { HostPlayer p = player; if (p != null) p.rejoin(); }
                 @Override public void onVolume(float v) { handler.post(() -> peerVolumeChanged(v)); }
+                @Override public void onReady() { handler.post(() -> tellPeer(true)); }
+                @Override public void onCommand(int c) { handler.post(() -> control(c == 0 ? "toggle" : c == 1 ? "next" : "previous")); }
             });
             player = new HostPlayer(this, hostLink);
             SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
@@ -90,6 +92,7 @@ public final class StereoService extends Service {
         }
         out.start();
         handler.post(ticker);
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putString("role", client == null ? "host" : "client").apply();
         holdLocks();
         registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         instance = this;
@@ -107,8 +110,7 @@ public final class StereoService extends Service {
             @Override public String speaker() {
                 StringBuilder b = new StringBuilder();
                 for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-                    int t = d.getType();
-                    if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == 26 || t == 27) b.append(d.getId()).append(','); // 26, 27: Bluetooth LE
+                    if (bluetooth(d)) b.append(d.getId()).append(',');
                 }
                 return b.toString();
             }
@@ -185,6 +187,33 @@ public final class StereoService extends Service {
         }
     }
 
+    /** Shows the current song on the second phone too. */
+    private void tellPeer(boolean song) {
+        if (hostLink == null) return;
+        if (song && shownSong != null) {
+            hostLink.sendSong(shownSong.title, shownSong.artist);
+            sendArt();
+        }
+        hostLink.sendState(shownPlaying);
+    }
+    private void sendArt() {
+        if (sessionArt == null) return;
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        sessionArt.compress(Bitmap.CompressFormat.JPEG, 82, o);
+        hostLink.sendArt(o.toByteArray());
+    }
+
+    /** Name of the Bluetooth speaker this phone is using, or empty. */
+    String speakerName() {
+        for (AudioDeviceInfo d : getSystemService(AudioManager.class).getDevices(AudioManager.GET_DEVICES_OUTPUTS))
+            if (bluetooth(d)) return d.getProductName().toString();
+        return "";
+    }
+    private static boolean bluetooth(AudioDeviceInfo d) {
+        int t = d.getType();
+        return t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == 26 || t == 27; // 26, 27: Bluetooth LE
+    }
+
     private void startSession() {
         session = new MediaSession(this, "FlexStereo");
         session.setCallback(new MediaSession.Callback() {
@@ -214,14 +243,17 @@ public final class StereoService extends Service {
                 .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, playing ? 1 : 0).build());
         if (changed) {
             sessionArt = null;
+            if (song != null) new Saved(this).played(song.id);
             if (song != null) Art.load(this, song, 512, b -> {
                 if (session == null || shownSong != song || b == null) return;
                 sessionArt = b;
+                sendArt();
                 setMetadata(song);
                 showNotification();
             });
             setMetadata(song);
         }
+        tellPeer(changed);
         showNotification();
     }
 
