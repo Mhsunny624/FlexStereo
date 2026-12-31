@@ -162,8 +162,13 @@ public final class MainActivity extends Activity {
         c.addView(ip);
         ScrollView s = new ScrollView(this);
         s.addView(c);
-        new android.app.AlertDialog.Builder(this).setTitle("How to connect").setView(s).setNegativeButton("Close", null)
+        android.app.AlertDialog box = new android.app.AlertDialog.Builder(this).setTitle("How to connect").setView(s).setNegativeButton("Close", null)
                 .setPositiveButton("Join address", (d, w) -> { if (ip.length() > 0) begin("client", ip.getText().toString().trim()); }).show();
+        box.getWindow().setBackgroundDrawable(new android.graphics.drawable.InsetDrawable(ui.round(Ui.PANEL, 26), ui.dp(20)));
+        for (int b : new int[]{DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_POSITIVE}) {
+            box.getButton(b).setAllCaps(false);
+            box.getButton(b).setTypeface(ui.semibold);
+        }
     }
 
     static String musicPermission() {

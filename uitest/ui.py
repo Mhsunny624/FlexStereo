@@ -48,7 +48,7 @@ def peer():
             elif t not in (3,5): fails.append('bad message %d'%t); return
     except Exception as e: print('peer',e)
 def open_app(): sh('am','start','-n','com.flexstereo.app/.MainActivity'); time.sleep(4)
-open_app(); shot('01-start'); tap('Need help connecting?'); shot('01b-help'); tap('CLOSE') if find('CLOSE') else tap('Close')
+open_app(); shot('01-start'); tap('Need help connecting?'); shot('01b-help'); tap('Close')
 tap('Host'); time.sleep(3); see('Recently added'); shot('02-home-new')
 subprocess.run(['adb','forward','tcp:45870','tcp:45870']); threading.Thread(target=peer,daemon=True).start(); time.sleep(3)
 tap('Library'); see('Blue Harbour'); shot('03-songs'); tap('Albums'); time.sleep(1); shot('04-albums'); tap('Tidelines'); shot('05-album'); tap('Play these songs'); time.sleep(6); see('Pause'); shot('06-mini')
@@ -58,7 +58,7 @@ sock[0].sendall(bytes([110])); time.sleep(2); see('Play',True); sock[0].sendall(
 tap('Play queue'); shot('09-queue'); tap('Close')
 b=find('Album art',False)
 if b: y=str((b[1]+b[3])//2); sh('input','swipe',str(b[2]-60),y,str(b[0]+60),y,'200'); time.sleep(3); see('Copper Rain')
-tap('Speaker',False) if find('This phone has no speaker') is None else tap('This phone has no speaker'); time.sleep(1); see('Volume on both'); shot('10-speakers')
+tap('Speaker',False) if find('No Bluetooth speaker yet') is None else tap('No Bluetooth speaker yet'); time.sleep(1); see('Volume on both'); shot('10-speakers')
 tap('Swap left and right'); tap('Set each speaker separately'); see('Second phone',True); shot('11-separate'); tap('Set each speaker separately'); tap('Swap left and right')
 tap('Fine-tune the sync'); time.sleep(1); see('Sync clicks'); shot('12-tune'); tap('Sync clicks'); time.sleep(3); see('Stop clicks'); tap('Stop clicks'); sh('input','keyevent','4'); time.sleep(1)
 tap('Play'); time.sleep(2)
@@ -99,7 +99,7 @@ def serve(s):
     except OSError: pass
 for f in (clock,host): threading.Thread(target=f,daemon=True).start()
 open_app(); see('Continue as host'); shot('18-start-again'); tap('Need help connecting?')
-b=find('Host address',True); sh('input','tap',str((b[0]+b[2])//2),str((b[1]+b[3])//2)); sh('input','text','10.0.2.2'); time.sleep(1); tap('Join address',False) if find('Join address') else tap('JOIN ADDRESS'); time.sleep(8)
+b=find('Host address',True); sh('input','tap',str((b[0]+b[2])//2),str((b[1]+b[3])//2)); sh('input','text','10.0.2.2'); time.sleep(1); tap('Join address'); time.sleep(8)
 see('Playing the right side'); see('Night Ferry'); see('In sync'); shot('19-second'); tap('Next'); time.sleep(1); print('CMDS',cmds)
 if 111 not in cmds: fails.append('second phone button')
 sh('settings','put','system','user_rotation','1'); time.sleep(3); shot('20-land-second'); sh('settings','put','system','user_rotation','0'); time.sleep(3)

@@ -479,8 +479,8 @@ final class HostScreen {
         s.good = on && !speaker.isEmpty();
         s.here = (speaker.isEmpty() ? "No speaker" : speaker) + ", this phone";
         s.there = on ? other : "Not connected";
-        s.title = !on ? "Waiting for the second phone" : speaker.isEmpty() ? "This phone has no speaker" : "Both phones in sync";
-        s.detail = !on ? "Open FlexStereo on it and tap Join" : speaker.isEmpty() ? "Connect it in Bluetooth settings. " + other + " is connected."
+        s.title = !on ? "Waiting for the second phone" : speaker.isEmpty() ? "No Bluetooth speaker yet" : "Both phones connected";
+        s.detail = !on ? "Open FlexStereo on it and tap Join" : speaker.isEmpty() ? "Connect one to this phone"
                 : p.swapped ? other + " left, " + speaker + " right" : speaker + " left, " + other + " right";
         return s;
     }
