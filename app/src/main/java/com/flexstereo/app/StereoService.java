@@ -33,6 +33,7 @@ public final class StereoService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
+            if (client != null && client.ended) { startError = "The host phone disconnected."; stopSelf(); return; }
             if (player != null) player.tick();
             pollVolume();
             updateSession();
@@ -178,7 +179,16 @@ public final class StereoService extends Service {
         player.sendSettings();
     }
 
+    /** Stops the music, disconnects both phones and closes the app. */
+    void exit() {
+        for (ActivityManager.AppTask t : getSystemService(ActivityManager.class).getAppTasks()) t.finishAndRemoveTask();
+        stopSelf();
+    }
+    /** The app was swiped away from the recent apps. */
+    @Override public void onTaskRemoved(Intent root) { stopSelf(); }
+
     private void control(String action) {
+        if (action.equals("exit")) { exit(); return; }
         if (player == null) return;
         switch (action) {
             case "toggle": requestFocus(); player.toggle(); break;
@@ -222,6 +232,7 @@ public final class StereoService extends Service {
             @Override public void onStop() { onPause(); }
             @Override public void onSkipToNext() { control("next"); }
             @Override public void onSkipToPrevious() { control("previous"); }
+            @Override public void onCustomAction(String name, android.os.Bundle extras) { control(name); }
             @Override public void onSeekTo(long ms) { player.seek(ms); }
         }, handler);
         session.setActive(true);
@@ -240,6 +251,7 @@ public final class StereoService extends Service {
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SEEK_TO
                         | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                .addCustomAction("exit", "Exit", R.drawable.ic_power)
                 .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, playing ? 1 : 0).build());
         if (changed) {
             sessionArt = null;
@@ -281,7 +293,9 @@ public final class StereoService extends Service {
                 .addAction(action(R.drawable.ic_prev, "Previous", "previous"))
                 .addAction(action(shownPlaying ? R.drawable.ic_pause : R.drawable.ic_play, shownPlaying ? "Pause" : "Play", "toggle"))
                 .addAction(action(R.drawable.ic_next, "Next", "next"))
+                .addAction(action(R.drawable.ic_power, "Exit", "exit"))
                 .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+        else b.addAction(action(R.drawable.ic_power, "Exit", "exit"));
         Notification n = b.build();
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         else startForeground(1, n);

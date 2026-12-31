@@ -18,6 +18,8 @@ final class ClientLink {
     volatile String title, artist;
     volatile byte[] art;
     volatile boolean playing;
+    /** The host closed the session, so there is nothing to reconnect to. */
+    volatile boolean ended;
     private volatile DataOutputStream commands;
     private final String name, fixedAddress;
     private volatile boolean running = true;
@@ -164,6 +166,7 @@ final class ClientLink {
                     art = b;
                     break;
                 }
+                case Net.BYE: ended = true; running = false; return;
                 case Net.PING: break;
                 default: throw new IOException("bad message");
             }

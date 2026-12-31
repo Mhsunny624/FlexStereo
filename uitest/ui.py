@@ -45,6 +45,7 @@ def peer():
             elif t==6: got['song'].append((st(),st()))
             elif t==7: got['art'].append(f.read(rd('i')[0])[:2])
             elif t==8: got['state'].append(rd('?')[0])
+            elif t==9: got['bye']=True
             elif t not in (3,5): fails.append('bad message %d'%t); return
     except Exception as e: print('peer',e)
 def open_app(): sh('am','start','-n','com.flexstereo.app/.MainActivity'); time.sleep(4)
@@ -71,8 +72,18 @@ print(got['pcm'],got['start'],got['song'],got['art'],got['state'][-4:],got['sett
 if got['pcm']<44100*10: fails.append('no audio sent')
 if ('Blue Harbour','Mina Vale') not in got['song'] or b'\xff\xd8' not in got['art']: fails.append('song info not sent')
 # This phone as the second phone, with a stand-in host
+running=lambda: 'StereoService' in sh('dumpsys','activity','services','com.flexstereo.app')
+tap('Home'); shot('17b-exit'); tap('Exit'); time.sleep(2)
+if running() or not got.get('bye') or find('Good',False): fails.append('exit did not disconnect')
+sh('input','keyevent','3'); open_app(); see('Continue as host'); tap('Continue as host') ; time.sleep(3); see('Recently played')
+if not running(): fails.append('restart after exit')
+sh('input','keyevent','3'); time.sleep(2)
+if not running(): fails.append('home button stopped it')
+tid=re.findall(r'Task\{\w+ #(\d+)[^\n]*com\.flexstereo',sh('dumpsys','activity','activities')); print('TASK',tid)
+sh('am','stack','remove',tid[0]); time.sleep(3); print('AFTER SWIPE',running())
+if running(): fails.append('swipe away did not disconnect')
 sh('am','force-stop','com.flexstereo.app'); subprocess.run(['adb','forward','--remove-all'])
-cmds=[]
+cmds=[]; bye=[]
 def clock():
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('0.0.0.0',45872))
     while True:
@@ -93,9 +104,10 @@ def serve(s):
         s.sendall(b'\x06'+u('Night Ferry')+u('Orchid Static')+b'\x07'+struct.pack('>i',len(art))+art+b'\x08\x01')
         s.sendall(b'\x04'+struct.pack('>ifi',1,0.4,0)+b'\x01'+struct.pack('>iiq',1,44100,time.monotonic_ns()+10**9)+u('Night Ferry'))
         n=0
-        while True:
+        while not bye:
             c=4096; pcm=b''.join(struct.pack('>hh',v,v) for v in (int(12000*math.sin(i*.05)) for i in range(n,n+c)))
             s.sendall(b'\x02'+struct.pack('>iqi',1,n,c)+pcm); n+=c; time.sleep(c/44100*.9)
+        s.sendall(b'\x09')
     except OSError: pass
 for f in (clock,host): threading.Thread(target=f,daemon=True).start()
 open_app(); see('Continue as host'); shot('18-start-again'); tap('Need help connecting?')
@@ -103,6 +115,7 @@ b=find('Host address',True); sh('input','tap',str((b[0]+b[2])//2),str((b[1]+b[3]
 see('Playing the right side'); see('Night Ferry'); see('In sync'); shot('19-second'); tap('Next'); time.sleep(1); print('CMDS',cmds)
 if 111 not in cmds: fails.append('second phone button')
 sh('settings','put','system','user_rotation','1'); time.sleep(3); shot('20-land-second'); sh('settings','put','system','user_rotation','0'); time.sleep(3)
+bye.append(1); time.sleep(3); see('The host phone disconnected.'); shot('20b-ended')
 # In-app update
 sh('am','force-stop','com.flexstereo.app'); sh('appops','set','com.flexstereo.app','REQUEST_INSTALL_PACKAGES','allow')
 ver=lambda: int(re.findall(r'versionCode=(\d+)',sh('dumpsys','package','com.flexstereo.app'))[0])

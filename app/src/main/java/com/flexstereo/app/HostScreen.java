@@ -514,7 +514,11 @@ final class HostScreen {
         if (page != HOME) return;
         homeBody.removeAllViews();
         int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        homeBody.addView(ui.heading(h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening", 32));
+        LinearLayout top = ui.line();
+        top.setPadding(0, 0, ui.dp(8), 0);
+        top.addView(ui.heading(h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening", 32), new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(ui.icon(R.drawable.ic_power, "Exit", 48, v -> service.exit()));
+        homeBody.addView(top);
 
         homeDot = ui.dot(Ui.ORANGE);
         homeState = ui.bold(ui.oneLine("", 15, Ui.WHITE));
@@ -1015,7 +1019,11 @@ final class HostScreen {
         leave.setGravity(Gravity.CENTER);
         leave.setMinHeight(ui.dp(48));
         leave.setOnClickListener(v -> { close(); a.stopService(new Intent(a, StereoService.class)); });
-        c.addView(leave, ui.wide(-2, 14));
+        TextView quit = ui.bold(ui.text("Exit app", 16, Ui.RED));
+        quit.setGravity(Gravity.CENTER);
+        quit.setMinHeight(ui.dp(48));
+        quit.setOnClickListener(v -> { close(); service.exit(); });
+        c.addView(ui.row(leave, quit), ui.wide(-2, 14));
 
         scroll.setBackgroundColor(Ui.BG);
         scroll.setFillViewport(true);

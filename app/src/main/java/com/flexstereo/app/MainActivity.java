@@ -229,11 +229,16 @@ public final class MainActivity extends Activity {
         leave.setMinHeight(ui.dp(48));
         leave.setOnClickListener(v -> stopService(new Intent(this, StereoService.class)));
 
+        TextView quit = ui.bold(ui.text("Exit app", 16, Ui.RED));
+        quit.setGravity(Gravity.CENTER);
+        quit.setMinHeight(ui.dp(48));
+        quit.setOnClickListener(v -> service.exit());
+
         LinearLayout a = ui.column(), b = ui.column(), c = ui.column();
         a.setGravity(Gravity.CENTER); b.setGravity(Gravity.CENTER);
         a.addView(speaker, new LinearLayout.LayoutParams(ui.dp(wide ? 100 : 150), ui.dp(wide ? 138 : 208)));
         a.addView(side, ui.wide(-2, wide ? 8 : 20)); a.addView(line);
-        b.addView(songCard); b.addView(controls, ui.wide(-2, wide ? 10 : 20)); b.addView(note, ui.wide(-2, wide ? 4 : 16)); b.addView(leave);
+        b.addView(songCard); b.addView(controls, ui.wide(-2, wide ? 10 : 20)); b.addView(note, ui.wide(-2, wide ? 4 : 16)); b.addView(ui.row(leave, quit));
         c.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         c.addView(a, wide ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1));
         c.addView(b, wide ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, -2));

@@ -43,10 +43,11 @@ final class HostLink {
     }
 
     void stop() {
-        running = false;
         Net.close(server); Net.close(clock); Net.close(beacon);
         Peer p = peer;
-        if (p != null) p.close();
+        if (p == null) { running = false; return; }
+        if (p.modern) send(Net.BYE, d -> { });
+        new Thread(() -> { Net.sleep(300); running = false; p.close(); }).start(); // time for the goodbye to go out
     }
 
     boolean connected() { return peer != null; }
