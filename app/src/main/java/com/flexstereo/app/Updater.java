@@ -1,0 +1,102 @@
+package com.flexstereo.app;
+
+import android.app.PendingIntent;
+import android.content.*;
+import android.content.pm.PackageInstaller;
+import android.net.Uri;
+import android.os.*;
+import android.provider.Settings;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
+
+/** Finds newer builds on the GitHub releases page and installs them when asked. */
+public final class Updater extends BroadcastReceiver {
+    private static final String REPO = "Mhsunny624/FlexStereo";
+    private static final String API = "https://api.github.com/repos/" + REPO + "/releases/tags/latest";
+    private static final String APK = "https://github.com/" + REPO + "/releases/download/latest/FlexStereo.apk";
+    static volatile String message = "";
+    static volatile int available;
+    static volatile boolean busy;
+
+    static int installed(Context c) {
+        try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionCode; }
+        catch (android.content.pm.PackageManager.NameNotFoundException e) { return 0; }
+    }
+
+    static synchronized void check(Context context) {
+        if (busy) return;
+        busy = true;
+        message = "Checking for updates…";
+        Context c = context.getApplicationContext();
+        new Thread(() -> {
+            try {
+                // The release is named "FlexStereo 1.0.<build number>".
+                String name = new JSONObject(new String(get(API), StandardCharsets.UTF_8)).getString("name");
+                int latest = Integer.parseInt(name.substring(name.lastIndexOf('.') + 1).trim());
+                boolean newer = latest > installed(c);
+                available = newer ? latest : 0;
+                message = newer ? "Version 1.0." + latest + " is ready. Update both phones." : "Up to date";
+            } catch (Exception e) { message = "Couldn't check for updates"; }
+            busy = false;
+        }, "update-check").start();
+    }
+
+    static synchronized void install(Context context) {
+        if (busy) return;
+        Context c = context.getApplicationContext();
+        if (!c.getPackageManager().canRequestPackageInstalls()) {
+            message = "Allow FlexStereo to install apps, then come back and tap Update again.";
+            context.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName())));
+            return;
+        }
+        busy = true;
+        message = "Downloading…";
+        new Thread(() -> {
+            try {
+                byte[] apk = get(APK);
+                message = "Installing…";
+                PackageInstaller pi = c.getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                p.setAppPackageName(c.getPackageName());
+                if (Build.VERSION.SDK_INT >= 31) p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                int id = pi.createSession(p);
+                try (PackageInstaller.Session s = pi.openSession(id)) {
+                    try (OutputStream o = s.openWrite("app", 0, apk.length)) { o.write(apk); s.fsync(o); }
+                    int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                    s.commit(PendingIntent.getBroadcast(c, id, new Intent(c, Updater.class), flags).getIntentSender());
+                }
+            } catch (Exception e) { message = "Update failed. Check the internet connection and try again."; }
+            busy = false;
+        }, "update").start();
+    }
+
+    /** Android reports the install result here. After a success the app has already been replaced. */
+    @Override public void onReceive(Context c, Intent i) {
+        int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirm != null) c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            message = "Confirm the update on screen";
+        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) message = "Update cancelled";
+        else if (status != PackageInstaller.STATUS_SUCCESS)
+            message = "Update failed: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+    }
+
+    private static byte[] get(String url) throws IOException {
+        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+        h.setConnectTimeout(10000);
+        h.setReadTimeout(20000);
+        h.setUseCaches(false);
+        try {
+            if (h.getResponseCode() != 200) throw new IOException("HTTP " + h.getResponseCode());
+            try (InputStream in = h.getInputStream()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] b = new byte[16384];
+                for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+                return out.toByteArray();
+            }
+        } finally { h.disconnect(); }
+    }
+}

@@ -19,7 +19,7 @@ public final class MainActivity extends Activity {
     private String screen = "";
     private TextView status, now, time, delayText, detail;
     private SeekBar seek, delayBar;
-    private Button playButton, swap, clicks, sides;
+    private Button updateButton, playButton, swap, clicks, sides;
     private ArrayAdapter<Song> adapter;
     private boolean dragging;
     private final Runnable refresher = new Runnable() {
@@ -27,7 +27,7 @@ public final class MainActivity extends Activity {
     };
 
     @Override protected void onCreate(Bundle b) { super.onCreate(b); setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC); }
-    @Override protected void onStart() { super.onStart(); handler.post(refresher); }
+    @Override protected void onStart() { super.onStart(); if (StereoService.instance == null && Updater.available == 0) Updater.check(this); handler.post(refresher); }
     @Override protected void onStop() { super.onStop(); handler.removeCallbacks(refresher); }
 
     private void refresh() {
@@ -37,7 +37,13 @@ public final class MainActivity extends Activity {
             screen = want;
             if (s == null) showHome(); else if (s.player != null) showHost(s); else showClient();
         }
-        if (s == null) { status.setText(StereoService.startError); return; }
+        if (s == null) { 
+            status.setText(StereoService.startError);
+            detail.setText("Version 1.0." + Updater.installed(this) + "  •  " + Updater.message);
+            updateButton.setText(Updater.available > 0 ? "Update to 1.0." + Updater.available : "Check for updates");
+            updateButton.setEnabled(!Updater.busy);
+            return;
+        }
         String sync = String.format(Locale.US, "Timing error %.1f ms, corrections %d", s.out.renderer.errorMs, s.out.renderer.jumps);
         if (s.player == null) {
             status.setText(s.client.status);
@@ -82,6 +88,11 @@ public final class MainActivity extends Activity {
         c.addView(ip);
         status = text("", 14, 0xFFFFB4A8);
         c.addView(status);
+        c.addView(space(12));
+        updateButton = button("Check for updates", v -> { if (Updater.available > 0) Updater.install(this); else Updater.check(this); });
+        c.addView(updateButton);
+        detail = text("", 13, DIM);
+        c.addView(detail);
         setContentView(c);
     }
 
