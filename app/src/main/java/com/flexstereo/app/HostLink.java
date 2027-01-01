@@ -46,10 +46,13 @@ final class HostLink {
         new Thread(this::beaconLoop, "beacon").start();
     }
 
+    /** The other phones close the app too, rather than only disconnecting. */
+    volatile boolean exiting;
+
     void stop() {
         Net.close(server); Net.close(clock); Net.close(beacon);
         if (peers.isEmpty()) { running = false; return; }
-        for (Peer p : peers) if (p.modern) send(p, Net.BYE, d -> { });
+        for (Peer p : peers) if (p.modern) send(p, exiting && p.knowsExit ? Net.EXIT : Net.BYE, d -> { });
         new Thread(() -> { Net.sleep(300); running = false; for (Peer p : peers) p.close(); }).start(); // time for the goodbye to go out
     }
 
@@ -156,7 +159,7 @@ final class HostLink {
     final class Peer {
         final Socket socket;
         final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>(3000);
-        private volatile boolean modern, withEq, exact;
+        private volatile boolean modern, withEq, exact, knowsExit;
         /** Set before the phone is announced. */
         volatile Phone phone;
         Peer(Socket s) { socket = s; }
@@ -190,6 +193,7 @@ final class HostLink {
                     if (b == Net.MODERN) { modern = true; listener.onReady(this); }
                     if (b == Net.WITH_EQ) { withEq = true; listener.onEqReady(this); }
                     if (b == Net.EXACT) { exact = true; send(this, Net.EXACT_HOST, d -> { }); listener.onSpeaker(this); }
+                    if (b == Net.KNOWS_EXIT) knowsExit = true;
                     if (b == Net.SPEAKER) { phone.speaker = in.readUTF(); listener.onSpeaker(this); }
                     if (b >= Net.COMMAND && b <= Net.COMMAND + 2) listener.onCommand(b - Net.COMMAND);
                 }

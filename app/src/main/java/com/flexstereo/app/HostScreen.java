@@ -93,6 +93,8 @@ final class HostScreen {
     private Button clicks, sides, autoButton;
     private Blob autoBlob;
     private Wavy autoBar;
+    private LinearLayout autoLevels;
+    private List<Phone> levelsOf;
     private View stateDot;
     private ImageView code;
     private LinearLayout codeCard;
@@ -1452,7 +1454,9 @@ final class HostScreen {
         says.addView(autoBlob, round);
         says.addView(autoText, new LinearLayout.LayoutParams(0, -2, 1));
         autoBar = new Wavy(a, Ui.ACCENT, Ui.BUTTON, 0.07f);
-        auto.addView(says); auto.addView(autoBar, ui.wide(24, 8)); auto.addView(autoButton, ui.wide(54, 10));
+        autoLevels = ui.column();
+        levelsOf = null;
+        auto.addView(says); auto.addView(autoBar, ui.wide(24, 8)); auto.addView(autoLevels, ui.wide(-2, 4)); auto.addView(autoButton, ui.wide(54, 10));
         c.addView(auto, ui.wide(-2, 10));
         Switch match = ui.toggle("Match the speakers' loudness", p.matchLoudness);
         match.setOnCheckedChangeListener((v, on) -> { p.matchLoudness = on; service.saveSettings(); });
@@ -1647,6 +1651,7 @@ final class HostScreen {
                 : (now.alone ? "" : saved ? "Using the sync saved for these speakers. " : "These speakers aren't synced yet. ") + "Put this phone where you sit and listen, then tap the button.");
         Ui.show(autoBlob, autoSync.busy);
         Ui.show(autoBar, autoSync.busy);
+        showLevels();
         if (autoSync.busy) autoBar.set(autoSync.progress);
         Ui.put(autoButton, autoSync.busy ? "Listening…" : "Sync automatically");
         autoButton.setEnabled(!autoSync.busy);
@@ -1654,6 +1659,32 @@ final class HostScreen {
         Ui.put(detail, MainActivity.sync(service));
         Ui.put(clicks, test == HostPlayer.CLICKS ? "Stop clicks" : "Sync clicks");
         Ui.put(sides, test == HostPlayer.SIDES ? "Stop check" : "Left/right check");
+    }
+
+    /** A bar for each speaker, showing how clearly the microphone hears it. */
+    private void showLevels() {
+        List<Phone> of = autoSync.speakers;
+        boolean on = (autoSync.busy || autoSync.failed) && of.size() > 1;
+        Ui.show(autoLevels, on);
+        if (!on) return;
+        if (of != levelsOf) {
+            levelsOf = of;
+            autoLevels.removeAllViews();
+            for (Phone x : of) {
+                ProgressBar bar = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
+                bar.setMax(100);
+                bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.day ? Ui.ACCENT : Ui.side(x.channel)));
+                bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Ui.DIM));
+                bar.setContentDescription("How clearly " + label(x) + " is heard");
+                LinearLayout row = ui.line();
+                row.addView(ui.oneLine(label(x), 14, Ui.WHITE), new LinearLayout.LayoutParams(0, -2, 1));
+                row.addView(bar, new LinearLayout.LayoutParams(0, ui.dp(24), 1));
+                autoLevels.addView(row, ui.wide(-2, 2));
+            }
+        }
+        double[] clear = autoSync.clear;
+        for (int i = 0; i < of.size() && i < clear.length; i++)
+            ((ProgressBar) ((LinearLayout) autoLevels.getChildAt(i)).getChildAt(1)).setProgress((int) Math.max(0, Math.min(100, (clear[i] - 8) * 3)), true); // full at about 40 dB
     }
 
     private void test(int kind) {

@@ -31,6 +31,7 @@ public final class MainActivity extends Activity {
     private HostScreen host;
     private UpdateBox updateBox;
     private Blob waiting;
+    private android.app.AlertDialog question;
     private final Runnable refresher = new Runnable() {
         @Override public void run() { refresh(); handler.postDelayed(this, 250); }
     };
@@ -57,7 +58,7 @@ public final class MainActivity extends Activity {
         if (StereoService.instance == null && p.getBoolean("auto", true) && !role.isEmpty()) begin(role, role.equals("client") ? p.getString("address", "") : "");
     }
     @Override protected void onStop() { super.onStop(); handler.removeCallbacks(refresher); }
-    @Override protected void onDestroy() { if (updateBox != null) updateBox.dialog.dismiss(); if (host != null) host.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (question != null) question.dismiss(); if (updateBox != null) updateBox.dialog.dismiss(); if (host != null) host.destroy(); super.onDestroy(); }
 
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
@@ -69,7 +70,21 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (host != null && host.back()) return;
-        if (StereoService.instance != null) moveTaskToBack(true); else super.onBackPressed();
+        askToExit();
+    }
+    private void askToExit() {
+        StereoService s = StereoService.instance;
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this).setTitle("Exit FlexStereo?");
+        if (s == null) b.setNegativeButton("Cancel", null);
+        else {
+            b.setMessage(s.player != null ? s.hostLink.connected() ? "The music stops, and FlexStereo closes on the other phones too." : "The music stops and the app closes."
+                    : "This speaker stops. The host phone keeps playing.");
+            b.setNegativeButton("Keep playing", (d, w) -> moveTaskToBack(true));
+        }
+        b.setPositiveButton("Exit", (d, w) -> { StereoService now = StereoService.instance; if (now != null) now.exit(); else finishAndRemoveTask(); });
+        if (question != null) question.dismiss();
+        question = b.show();
+        ui.style(question);
     }
 
     private void refresh() {

@@ -37,6 +37,7 @@ public final class StereoService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
+            if (client != null && client.exit) { exit(); return; } // the host closed the app on every phone
             if (client != null && client.ended) { startError = client.full ? "Four phones are already connected to that host." : "The host phone disconnected."; stopSelf(); return; }
             if (player != null) {
                 player.tick();
@@ -277,13 +278,14 @@ public final class StereoService extends Service {
         if (s != null) new Saved(this).savePlace(s.id, player.testMode() == 0 ? player.positionMs() : 0);
     }
 
-    /** Stops the music, disconnects both phones and closes the app. */
+    /** Stops the music and closes the app, on the other phones too when this is the host. */
     void exit() {
+        if (hostLink != null) hostLink.exiting = true;
         for (ActivityManager.AppTask t : getSystemService(ActivityManager.class).getAppTasks()) t.finishAndRemoveTask();
         stopSelf();
     }
     /** The app was swiped away from the recent apps. */
-    @Override public void onTaskRemoved(Intent root) { stopSelf(); }
+    @Override public void onTaskRemoved(Intent root) { if (hostLink != null) hostLink.exiting = true; stopSelf(); }
 
     private void control(String action) {
         if (action.equals("exit")) { exit(); return; }

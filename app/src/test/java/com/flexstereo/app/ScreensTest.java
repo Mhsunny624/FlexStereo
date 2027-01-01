@@ -162,10 +162,13 @@ public class ScreensTest {
         HostScreen h = host();
         h.use(songs());
         h.autoSync.busy = true; h.autoSync.status = "Measuring exactly (2 of 3). Please keep quiet…"; h.autoSync.progress = 0.5f;
+        Phone other = new Phone("x", "Galaxy A54"); other.speaker = "Bose Flex 2"; other.channel = 1;
+        h.autoSync.speakers = List.of(h.p.me, other); h.autoSync.clear = new double[]{36, 16};
         h.showSpeakers(); idle(300);
         for (int i = 0; i < 20; i++) { shot("syncing"); idle(100); }
         see("Listening…");
-        h.autoSync.busy = false;
+        h.autoSync.busy = false; h.autoSync.failed = true; h.autoSync.status = "Couldn't hear Bose Flex 2 next to Raindrops. Move this phone closer to Bose Flex 2, or turn that speaker up, and try again.";
+        idle(600); see("Bose Flex 2"); shot("sync-failed");
     }
     @Test public void picksTheRightLyrics() throws Exception {
         assertArrayEquals(new String[]{"Blue Harbour", "Mina Vale"}, OnlineLyrics.names("Mina Vale - Blue Harbour (Official Video).mp3", "Unknown artist"));
@@ -178,6 +181,25 @@ public class ScreensTest {
         assertEquals(4, OnlineLyrics.best(all, "Blue harbour", "Mina Vale", 201).getInt("id"));
         assertEquals(1, OnlineLyrics.best(all, "Blue harbour", "", 200).getInt("id"));
         assertNull(OnlineLyrics.best(all, "Night Ferry", "Mina Vale", 201));
+    }
+
+    @Test public void backAsksBeforeClosing() throws Exception {
+        start("host");
+        HostScreen h = host();
+        ClientLink a = join("Galaxy A54", "a", "Bose Flex 2");
+        c.get().onBackPressed(); idle(300);
+        see("Exit FlexStereo?"); see("The music stops, and FlexStereo closes on the other phones too."); see("Keep playing"); shot("exit");
+        tap("Exit");
+        h.service.hostLink.stop(); // what Android does next, when it ends the service
+        for (int i = 0; i < 40 && !a.ended; i++) Thread.sleep(50);
+        assertTrue(a.exit);
+    }
+    @Test public void disconnectingLeavesTheOtherAppOpen() throws Exception {
+        start("host");
+        ClientLink a = join("Galaxy A54", "a", "");
+        host().service.hostLink.stop();
+        for (int i = 0; i < 40 && !a.ended; i++) Thread.sleep(50);
+        assertTrue(a.ended); assertFalse(a.exit);
     }
 
     @Test public void carriesOnFromLastTime() throws Exception {

@@ -25,7 +25,7 @@ final class ClientLink {
     volatile byte[] art;
     volatile boolean playing;
     /** The host closed the session, so there is nothing to reconnect to. */
-    volatile boolean ended, full;
+    volatile boolean ended, full, exit;
     private volatile DataOutputStream commands;
     /** Equalizer settings from the host. */
     volatile float[] eq = new float[Equalizer.SIZE];
@@ -120,6 +120,7 @@ final class ClientLink {
             gain = 1;
             write(out, Net.WITH_EQ);
             write(out, Net.EXACT);
+            write(out, Net.KNOWS_EXIT);
             commands = out;
             clock.reset();
             volume = -1;
@@ -210,6 +211,7 @@ final class ClientLink {
                 }
                 case Net.EXACT_HOST: exactHost = true; tellSpeaker(); break;
                 case Net.FULL: full = true; ended = true; running = false; return;
+                case Net.EXIT: exit = true; // fall through
                 case Net.BYE: ended = true; running = false; return;
                 case Net.PING: break;
                 default: throw new IOException("bad message");
