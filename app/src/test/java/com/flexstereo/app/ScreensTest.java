@@ -281,6 +281,28 @@ public class ScreensTest {
         see("Touch up while music plays"); shot("touch-up");
     }
 
+    @Test public void seekBar() throws Exception {
+        start("host");
+        HostScreen h = host();
+        List<Song> all = songs();
+        h.use(all); idle(300);
+        h.p.restore(new ArrayList<>(all), 0, 90000); idle(500);
+        java.lang.reflect.Method open = HostScreen.class.getDeclaredMethod("openPlayer", boolean.class); open.setAccessible(true); open.invoke(h, true); idle(600);
+        SeekWave w = (SeekWave) see("Song position");
+        shot("seek-paused");
+        for (int i = 0; i < 20; i++) { w.setPlaying(true); w.draw(new Canvas(Bitmap.createBitmap(w.getWidth(), w.getHeight(), Bitmap.Config.ARGB_8888))); android.os.SystemClock.sleep(50); }
+        w.setPlaying(true); shot("seek-playing");
+        finger(w, MotionEvent.ACTION_DOWN, w.getWidth() * 0.3f, 50, 0);
+        finger(w, MotionEvent.ACTION_MOVE, w.getWidth() * 0.75f, 50, 50);
+        for (int i = 0; i < 10; i++) { shot("seek-drag"); idle(50); }
+        assertTrue(w.dragging);
+        finger(w, MotionEvent.ACTION_UP, w.getWidth() * 0.75f, 50, 100);
+        assertFalse(w.dragging);
+        assertEquals(0.75 * all.get(0).durationMs, h.p.positionMs(), 3000);
+        assertTrue(w.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null));
+        assertEquals(0.70 * all.get(0).durationMs, h.p.positionMs(), 3000);
+    }
+
     @Test public void carriesOnFromLastTime() throws Exception {
         prefs.edit().putString("queue", "3,2,1").putLong("queueSong", 2).putLong("queueMs", 61000).commit();
         start("host");

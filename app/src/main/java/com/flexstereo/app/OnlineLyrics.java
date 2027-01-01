@@ -16,7 +16,8 @@ final class OnlineLyrics {
 
     /** Title and artist as they are likely to be listed, tidied up for downloaded files. */
     static String[] names(String title, String artist) {
-        String t = title.replace('_', ' ').replaceAll("(?i)\\.(mp3|m4a|flac|ogg|opus|wav|aac)$", "").replaceAll(EXTRAS, "").replaceAll("^\\d{1,3}\\s*[.-]\\s+", "").trim();
+        int bar = title.indexOf(" | ");
+        String t = (bar > 0 ? title.substring(0, bar) : title).replace('_', ' ').replaceAll("(?i)\\.(mp3|m4a|flac|ogg|opus|wav|aac)$", "").replaceAll(EXTRAS, "").replaceAll("^\\d{1,3}\\s*[.-]\\s+", "").trim();
         String a = artist.equals("Unknown artist") ? "" : artist.replaceAll("(?i)( - topic|vevo)$", "").trim();
         int dash = t.indexOf(" - ");
         if (dash > 0) {

@@ -36,6 +36,7 @@ final class Song {
                 out.add(s);
             }
         } catch (RuntimeException ignored) { }
+        Names.tidy(out);
         return out;
     }
 }

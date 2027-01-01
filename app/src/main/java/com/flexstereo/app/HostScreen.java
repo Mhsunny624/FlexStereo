@@ -59,7 +59,7 @@ final class HostScreen {
     private EditText searchBox;
     private ArtView miniArt, art;
     private ImageButton miniPlay, playButton, shuffle, repeat, heart;
-    private WaveView wave;
+    private SeekWave wave;
     private Backdrop backdrop;
     private Song shown;
     final Saved saved;
@@ -335,7 +335,8 @@ final class HostScreen {
         LinearLayout head = ui.line();
         head.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         head.addView(heart);
-        wave = new WaveView(a, new WaveView.Listener() {
+        wave = new SeekWave(ui, new SeekWave.Listener() {
+            @Override public String time(float at) { return Ui.time((long) (at * duration())); }
             @Override public void onDrag(float at) { Ui.put(elapsed, Ui.time((long) (at * duration()))); }
             @Override public void onSeek(float at) { p.seek((long) (at * duration())); }
         });
@@ -376,7 +377,7 @@ final class HostScreen {
         low.setGravity(Gravity.CENTER_VERTICAL);
         low.setPadding(ui.dp(24), 0, ui.dp(24), ui.dp(16));
         low.addView(head, ui.wide(-2, wide ? 0 : 12));
-        low.addView(wave, ui.wide(wide ? 44 : 60, wide ? 4 : 12));
+        low.addView(wave, ui.wide(wide ? 44 : 72, wide ? 4 : 0));
         low.addView(ui.row(elapsed, total));
         low.addView(controls, ui.wide(-2, wide ? 0 : 8));
         low.addView(speakersCard, ui.wide(wide ? 54 : 64, wide ? 8 : 22));
@@ -658,14 +659,11 @@ final class HostScreen {
         shown = s;
         adapter.notifyDataSetChanged();
         Ui.show(mini, s != null);
-        wave.setBars(null);
         covers.notifyDataSetChanged();
         if (s == null) { if (playerOpen) openPlayer(false); return; }
         Ui.put(title, s.title); Ui.put(artist, s.artist);
         Ui.put(miniTitle, s.title); Ui.put(miniArtist, s.artist);
         paintHeart();
-        WaveView w = wave;
-        Waveform.load(a, s, b -> { if (shown == s) w.setBars(b); });
         ArtView small = miniArt, big = art;
         Backdrop back = backdrop;
         Art.load(a, s, 160, b -> { if (shown == s) { small.setArt(b); setTint(b); } });
@@ -689,13 +687,14 @@ final class HostScreen {
         boolean playing = p.playing && test == 0;
         Ui.playing(miniPlay, playing, 0);
         Ui.playing(playButton, playing, tint);
+        wave.setPlaying(playing);
         if (s != null && !wave.dragging) {
             long dur = Math.max(1, s.durationMs), pos = Math.min(p.positionMs(), dur);
             if (test == 0) { wave.setProgress(pos / (float) dur); Ui.put(elapsed, Ui.time(pos)); }
             Ui.put(total, Ui.time(s.durationMs));
         }
         long left = p.sleepAt == 0 ? 0 : (p.sleepAt - System.nanoTime()) / 60_000_000_000L + 1;
-        if (s != null) Ui.put(album, p.sleepAfterSong ? "Stops after this song" : left > 0 ? "Stops in " + left + (left == 1 ? " minute" : " minutes") : s.album);
+        if (s != null) Ui.put(album, p.sleepAfterSong ? "Stops after this song" : left > 0 ? "Stops in " + left + (left == 1 ? " minute" : " minutes") : Names.album(s).isEmpty() ? "Now playing" : s.album);
         if (lyricsOpen) followLyrics();
         if (stand != null) stand.refresh();
         if (updateRow != null) {
