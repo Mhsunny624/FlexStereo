@@ -28,8 +28,8 @@ public class ScreensTest {
 
     @Before public void setUp() {
         prefs = RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0);
-        prefs.edit().putBoolean("auto", false).commit();
-        Updater.available = 0;
+        prefs.edit().putBoolean("auto", false).putBoolean("onlineLyrics", false).commit();
+        Updater.available = 0; Updater.stage = 0; Updater.message = "";
     }
     @After public void tearDown() {
         if (c != null) c.pause().stop().destroy();
@@ -142,6 +142,43 @@ public class ScreensTest {
     }
     @Test public void hostDark() throws Exception { tour("dark"); }
     @Test public void hostLight() throws Exception { prefs.edit().putInt("theme", Ui.DAY).putInt("accent", 1).commit(); tour("light"); }
+
+    @Test public void hostWallpaper() throws Exception { prefs.edit().putInt("accent", Ui.WALLPAPER).commit(); tour("wall"); }
+    @Test public void hostWallpaperLight() throws Exception { prefs.edit().putInt("theme", Ui.DAY).putInt("accent", Ui.WALLPAPER).commit(); tour("wall-light"); }
+
+    @Test public void updateShowsProgress() throws Exception {
+        start(null);
+        Updater.available = 99; Updater.stage = Updater.DOWNLOADING; Updater.message = "Downloading…"; Updater.total = 540_000; Updater.done = 300_000;
+        UpdateBox box = new UpdateBox(c.get(), new Ui(c.get()));
+        idle(300); see("New  1.0.99");
+        for (int i = 0; i < 12; i++) { shot("update-loading"); idle(100); }
+        shot("update-loading");
+        see("56%"); see("0.30 of 0.54 MB");
+        Updater.stage = Updater.STOPPED; Updater.message = "Update failed."; idle(300); see("Try again"); shot("update-failed");
+        box.dialog.dismiss();
+    }
+    @Test public void syncShowsProgress() throws Exception {
+        start("host");
+        HostScreen h = host();
+        h.use(songs());
+        h.autoSync.busy = true; h.autoSync.status = "Measuring exactly (2 of 3). Please keep quiet…"; h.autoSync.progress = 0.5f;
+        h.showSpeakers(); idle(300);
+        for (int i = 0; i < 20; i++) { shot("syncing"); idle(100); }
+        see("Listening…");
+        h.autoSync.busy = false;
+    }
+    @Test public void picksTheRightLyrics() throws Exception {
+        assertArrayEquals(new String[]{"Blue Harbour", "Mina Vale"}, OnlineLyrics.names("Mina Vale - Blue Harbour (Official Video).mp3", "Unknown artist"));
+        assertArrayEquals(new String[]{"Blue Harbour", "Mina Vale"}, OnlineLyrics.names("03. Blue_Harbour [Lyrics]", "Mina Vale"));
+        assertArrayEquals(new String[]{"Harbour - Live", "Mina Vale"}, OnlineLyrics.names("Harbour - Live", "Mina Vale"));
+        org.json.JSONArray all = new org.json.JSONArray("[{'id':1,'trackName':'Blue Harbour','artistName':'Someone Else','duration':201,'syncedLyrics':'[00:01.00]no'},"
+                + "{'id':2,'trackName':'Blue Harbour','artistName':'Mina Vale','duration':240,'syncedLyrics':'[00:01.00]no'},"
+                + "{'id':3,'trackName':'Blue Harbour','artistName':'Mina Vale','duration':201,'syncedLyrics':null,'plainLyrics':'words'},"
+                + "{'id':4,'trackName':'Blue Harbour','artistName':'Mina Vale & Sol Kade','duration':203,'syncedLyrics':'[00:01.00]yes'}]");
+        assertEquals(4, OnlineLyrics.best(all, "Blue harbour", "Mina Vale", 201).getInt("id"));
+        assertEquals(1, OnlineLyrics.best(all, "Blue harbour", "", 200).getInt("id"));
+        assertNull(OnlineLyrics.best(all, "Night Ferry", "Mina Vale", 201));
+    }
 
     @Test public void carriesOnFromLastTime() throws Exception {
         prefs.edit().putString("queue", "3,2,1").putLong("queueSong", 2).putLong("queueMs", 61000).commit();

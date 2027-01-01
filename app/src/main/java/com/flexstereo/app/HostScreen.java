@@ -91,6 +91,8 @@ final class HostScreen {
     // Speakers page and other sheets
     private Dialog sheet;
     private Button clicks, sides, autoButton;
+    private Blob autoBlob;
+    private Wavy autoBar;
     private View stateDot;
     private ImageView code;
     private LinearLayout codeCard;
@@ -541,11 +543,35 @@ final class HostScreen {
             Lyrics found = null;
             try (java.io.InputStream in = a.getContentResolver().openInputStream(s.uri)) { if (in != null) found = Lyrics.read(in); }
             catch (java.io.IOException | RuntimeException ignored) { }
+            String note = "This song's file has no lyrics in it.";
+            boolean online = false, again = false;
+            if (found == null && prefs.getBoolean("onlineLyrics", true)) {
+                a.runOnUiThread(() -> { if (lyricsOf == s) searchingLyrics(); });
+                try {
+                    found = OnlineLyrics.find(a, s);
+                    online = found != null;
+                    note = "No lyrics in this song's file, and none found online.";
+                } catch (java.io.IOException | RuntimeException e) { note = "Couldn't look for lyrics online. Check the internet connection."; again = true; }
+            }
             Lyrics l = found;
-            a.runOnUiThread(() -> { if (lyricsOf == s) fillLyrics(l); });
+            String why = note;
+            boolean from = online, retry = again;
+            a.runOnUiThread(() -> { if (lyricsOf == s) fillLyrics(l, from, why, retry); });
         }).start();
     }
-    private void fillLyrics(Lyrics l) {
+    /** Looks again, after a failure or a change in the settings. */
+    void lyricsAgain() { lyricsOf = null; if (lyricsOpen) loadLyrics(); }
+    private void searchingLyrics() {
+        lyricsLines.removeAllViews();
+        lyricsLines.setPadding(ui.dp(26), Math.max(ui.dp(24), artBox.getHeight() / 2 - ui.dp(60)), ui.dp(26), ui.dp(24));
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ui.dp(64), ui.dp(64));
+        l.gravity = Gravity.CENTER_HORIZONTAL;
+        lyricsLines.addView(new Blob(a, Ui.GLOW, 0x24FFFFFF), l);
+        TextView t = ui.text("Looking for lyrics…", 16, Ui.LIGHT);
+        t.setGravity(Gravity.CENTER);
+        lyricsLines.addView(t, ui.wide(-2, 10));
+    }
+    private void fillLyrics(Lyrics l, boolean online, String why, boolean retry) {
         lyrics = l;
         lyricsAt = -2;
         lyricsLines.removeAllViews();
@@ -554,7 +580,14 @@ final class HostScreen {
         boolean timed = l != null && l.timed;
         lyricsLines.setPadding(ui.dp(26), timed ? room : ui.dp(24), ui.dp(26), timed ? room : ui.dp(40));
         if (l == null) {
-            lyricsLines.addView(ui.text("This song's file has no lyrics in it.\n\nTap the lyrics button to go back to the cover.", 17, Ui.LIGHT));
+            lyricsLines.addView(ui.text(why + "\n\nTap the lyrics button to go back to the cover.", 17, Ui.LIGHT));
+            if (retry) {
+                TextView t = ui.bold(ui.text("Try again", 17, Ui.GLOW));
+                t.setMinHeight(ui.dp(48));
+                t.setGravity(Gravity.CENTER_VERTICAL);
+                t.setOnClickListener(v -> lyricsAgain());
+                lyricsLines.addView(t, ui.wide(-2, 8));
+            }
             return;
         }
         for (Lyrics.Line line : l.lines) {
@@ -563,6 +596,7 @@ final class HostScreen {
             if (timed) { t.setAlpha(0.55f); t.setOnClickListener(v -> { p.seek(line.ms); refresh(); }); }
             lyricsLines.addView(t);
         }
+        if (online) lyricsLines.addView(ui.text("Lyrics from lrclib.net", 13, 0xFFC3D3CF), ui.wide(-2, 20));
     }
     private void followLyrics() {
         if (lyrics == null || !lyrics.timed || lyricsOf != shown) return;
@@ -739,7 +773,7 @@ final class HostScreen {
         top.addView(ui.icon(R.drawable.ic_power, "Exit", 48, v -> service.exit()));
         homeBody.addView(top);
         updateShown = Updater.available > 0;
-        if (updateShown) homeBody.addView(ui.button("Update to 1.0." + Updater.available, v -> Updater.install(a)), ui.wide(-2, 10));
+        if (updateShown) homeBody.addView(ui.button("Update to 1.0." + Updater.available, v -> a.update()), ui.wide(-2, 10));
 
         homeDot = ui.dot(Ui.ORANGE);
         homeState = ui.bold(ui.oneLine("", 15, Ui.WHITE));
@@ -1411,7 +1445,14 @@ final class HostScreen {
         LinearLayout auto = ui.column();
         auto.setBackground(ui.round(Ui.PANEL, 20));
         auto.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(14));
-        auto.addView(autoText); auto.addView(autoButton, ui.wide(54, 10));
+        autoBlob = new Blob(a, Ui.ACCENT, Ui.RAISED);
+        LinearLayout.LayoutParams round = new LinearLayout.LayoutParams(ui.dp(46), ui.dp(46));
+        round.setMarginEnd(ui.dp(10));
+        LinearLayout says = ui.line();
+        says.addView(autoBlob, round);
+        says.addView(autoText, new LinearLayout.LayoutParams(0, -2, 1));
+        autoBar = new Wavy(a, Ui.ACCENT, Ui.BUTTON, 0.07f);
+        auto.addView(says); auto.addView(autoBar, ui.wide(24, 8)); auto.addView(autoButton, ui.wide(54, 10));
         c.addView(auto, ui.wide(-2, 10));
         Switch match = ui.toggle("Match the speakers' loudness", p.matchLoudness);
         match.setOnCheckedChangeListener((v, on) -> { p.matchLoudness = on; service.saveSettings(); });
@@ -1604,6 +1645,9 @@ final class HostScreen {
         for (Phone x : all) if (x != p.me) { fresh |= !x.synced; saved &= x.remembered || x.synced; }
         Ui.put(autoText, !autoSync.status.isEmpty() && (autoSync.busy || !fresh || autoSync.failed) ? autoSync.status
                 : (now.alone ? "" : saved ? "Using the sync saved for these speakers. " : "These speakers aren't synced yet. ") + "Put this phone where you sit and listen, then tap the button.");
+        Ui.show(autoBlob, autoSync.busy);
+        Ui.show(autoBar, autoSync.busy);
+        if (autoSync.busy) autoBar.set(autoSync.progress);
         Ui.put(autoButton, autoSync.busy ? "Listening…" : "Sync automatically");
         autoButton.setEnabled(!autoSync.busy);
         autoButton.setAlpha(autoSync.busy ? 0.5f : 1);

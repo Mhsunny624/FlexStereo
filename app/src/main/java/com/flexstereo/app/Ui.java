@@ -21,6 +21,9 @@ final class Ui {
     /** Set by useTheme. WHITE is the main text colour and GLOW the accent on dark surfaces. */
     static int BG, PANEL, RAISED, BUTTON, DIM, WHITE, ACCENT, ON_ACCENT, GLOW, RED, RIPPLE;
     static boolean day;
+    /** Accent number for colours taken from the wallpaper (Android 12 and later). */
+    static final int WALLPAPER = 4;
+    static boolean canMatchWallpaper() { return android.os.Build.VERSION.SDK_INT >= 31; }
     static { colours(DARK, 0); }
 
     private static void colours(int theme, int accent) {
@@ -39,15 +42,32 @@ final class Ui {
         RIPPLE = day ? 0x22000000 : 0x30FFFFFF;
     }
 
+    @android.annotation.TargetApi(31)
+    private static void wallpaper(Context c, boolean black) {
+        GLOW = c.getColor(android.R.color.system_accent1_200);
+        ACCENT = day ? c.getColor(android.R.color.system_accent1_600) : GLOW;
+        ON_ACCENT = day ? 0xFFFFFFFF : c.getColor(android.R.color.system_accent1_900);
+        BG = black ? 0xFF000000 : c.getColor(day ? android.R.color.system_neutral1_50 : android.R.color.system_neutral1_900);
+        PANEL = day ? 0xFFFFFFFF : mix(c.getColor(android.R.color.system_neutral1_900), c.getColor(android.R.color.system_neutral1_800), black ? 0.2f : 0.6f);
+        RAISED = c.getColor(day ? android.R.color.system_accent2_100 : black ? android.R.color.system_accent2_800 : android.R.color.system_accent2_700);
+        BUTTON = c.getColor(day ? android.R.color.system_neutral2_100 : black ? android.R.color.system_neutral2_800 : android.R.color.system_neutral2_700);
+        DIM = c.getColor(day ? android.R.color.system_neutral2_700 : android.R.color.system_neutral2_200);
+        WHITE = c.getColor(day ? android.R.color.system_neutral1_900 : android.R.color.system_neutral1_50);
+    }
+    private static int mix(int a, int b, float t) { return (int) new ArgbEvaluator().evaluate(t, a, b); }
+
     /** Call before the screen is created. */
     static void useTheme(android.app.Activity a) {
         android.content.SharedPreferences p = a.getSharedPreferences("settings", Context.MODE_PRIVATE);
-        int theme = p.getInt("theme", DARK), accent = Math.max(0, Math.min(3, p.getInt("accent", 0)));
+        int theme = p.getInt("theme", DARK), chosen = p.getInt("accent", 0);
+        boolean match = chosen == WALLPAPER && canMatchWallpaper();
+        int accent = chosen < 0 || chosen >= ACCENTS.length ? 0 : chosen;
         boolean night = (a.getResources().getConfiguration().uiMode & 0x30) == 0x20;
         colours(theme == SYSTEM ? night ? DARK : DAY : theme, accent);
+        if (match) wallpaper(a, theme == BLACK);
         a.setTheme(base());
         int[] styles = day ? new int[]{R.style.DayTeal, R.style.DayBlue, R.style.DayPink, R.style.DayLime} : new int[]{R.style.Teal, R.style.Blue, R.style.Pink, R.style.Lime};
-        a.getTheme().applyStyle(styles[accent], true);
+        a.getTheme().applyStyle(match ? day ? R.style.DayWallpaper : R.style.Wallpaper : styles[accent], true);
         a.getWindow().setBackgroundDrawable(new ColorDrawable(BG));
     }
     static int base() { return day ? R.style.AppTheme_Day : R.style.AppTheme; }

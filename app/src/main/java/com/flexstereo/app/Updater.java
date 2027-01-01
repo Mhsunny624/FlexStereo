@@ -19,6 +19,12 @@ public final class Updater extends BroadcastReceiver {
     static volatile String message = "";
     static volatile int available;
     static volatile boolean busy;
+    /** What an update is doing, for UpdateBox. */
+    static final int IDLE = 0, DOWNLOADING = 1, INSTALLING = 2, STOPPED = 3, ALLOW = 4;
+    static volatile int stage;
+    static volatile long done, total;
+    /** The download takes a moment or less; leave time to see what is happening. */
+    private static final long LEAST_MS = 1800;
 
     static int installed(Context c) {
         try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionCode; }
@@ -42,7 +48,7 @@ public final class Updater extends BroadcastReceiver {
         new Thread(() -> {
             try {
                 // The release is named "FlexStereo 1.0.<build number>".
-                String name = new JSONObject(new String(get(API), StandardCharsets.UTF_8)).getString("name");
+                String name = new JSONObject(new String(get(API, false), StandardCharsets.UTF_8)).getString("name");
                 int latest = Integer.parseInt(name.substring(name.lastIndexOf('.') + 1).trim());
                 boolean newer = latest > installed(c);
                 available = newer ? latest : 0;
@@ -56,16 +62,21 @@ public final class Updater extends BroadcastReceiver {
         if (busy) return;
         Context c = context.getApplicationContext();
         if (!c.getPackageManager().canRequestPackageInstalls()) {
-            message = "Allow FlexStereo to install apps, then come back and tap Update again.";
-            context.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName())));
+            message = "Allow FlexStereo to install apps, then come back here.";
+            stage = ALLOW;
             return;
         }
         busy = true;
         message = "Downloading…";
+        done = total = 0;
+        stage = DOWNLOADING;
         new Thread(() -> {
             try {
-                byte[] apk = get(APK);
+                long began = SystemClock.elapsedRealtime();
+                byte[] apk = get(APK, true);
+                SystemClock.sleep(Math.max(0, LEAST_MS - (SystemClock.elapsedRealtime() - began)));
                 message = "Installing…";
+                stage = INSTALLING;
                 PackageInstaller pi = c.getPackageManager().getPackageInstaller();
                 PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 p.setAppPackageName(c.getPackageName());
@@ -76,9 +87,13 @@ public final class Updater extends BroadcastReceiver {
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
                     s.commit(PendingIntent.getBroadcast(c, id, new Intent(c, Updater.class), flags).getIntentSender());
                 }
-            } catch (Exception e) { message = "Update failed. Check the internet connection and try again."; }
+            } catch (Exception e) { message = "Update failed. Check the internet connection and try again."; stage = STOPPED; }
             busy = false;
         }, "update").start();
+    }
+
+    static void askToAllow(Context c) {
+        c.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName())));
     }
 
     /** Android reports the install result here. After a success the app has already been replaced. */
@@ -88,22 +103,23 @@ public final class Updater extends BroadcastReceiver {
             Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
             if (confirm != null) c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             message = "Confirm the update on screen";
-        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) message = "Update cancelled";
-        else if (status != PackageInstaller.STATUS_SUCCESS)
-            message = "Update failed: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) { message = "Update cancelled"; stage = STOPPED; }
+        else if (status != PackageInstaller.STATUS_SUCCESS) { message = "Update failed: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE); stage = STOPPED; }
     }
 
-    private static byte[] get(String url) throws IOException {
+    private static byte[] get(String url, boolean count) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
         h.setConnectTimeout(10000);
         h.setReadTimeout(20000);
         h.setUseCaches(false);
+        if (count) h.setRequestProperty("Accept-Encoding", "identity"); // so the size is known
         try {
             if (h.getResponseCode() != 200) throw new IOException("HTTP " + h.getResponseCode());
+            if (count) total = Math.max(0, h.getContentLengthLong());
             try (InputStream in = h.getInputStream()) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] b = new byte[16384];
-                for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+                for (int n; (n = in.read(b)) > 0; ) { out.write(b, 0, n); if (count) done = out.size(); }
                 return out.toByteArray();
             }
         } finally { h.disconnect(); }

@@ -7,7 +7,7 @@ import android.widget.*;
 /** Pull down at the top of a list to refresh it. */
 final class PullView extends FrameLayout {
     interface Scrolling { View get(); }
-    private final ProgressBar wheel;
+    private final Blob wheel;
     private final Runnable refresh;
     private final Scrolling child;
     private final int slop, full;
@@ -20,10 +20,7 @@ final class PullView extends FrameLayout {
         this.refresh = refresh;
         slop = ViewConfiguration.get(ui.c).getScaledTouchSlop();
         full = ui.dp(72);
-        wheel = new ProgressBar(ui.c);
-        wheel.setIndeterminate(true);
-        wheel.setPadding(ui.dp(9), ui.dp(9), ui.dp(9), ui.dp(9));
-        wheel.setBackground(ui.round(Ui.RAISED, 22));
+        wheel = new Blob(ui.c, Ui.ACCENT, Ui.RAISED);
         wheel.setContentDescription("Refreshing songs");
         wheel.setVisibility(GONE);
         addView(wheel, new LayoutParams(ui.dp(44), ui.dp(44), Gravity.CENTER_HORIZONTAL));

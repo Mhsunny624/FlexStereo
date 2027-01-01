@@ -9,6 +9,8 @@ final class AutoSync {
     /** What is happening, in words for the screen. */
     volatile String status = "";
     volatile boolean busy, failed;
+    /** How far it has got, 0 to 1. */
+    volatile float progress;
     private final StereoService service;
     private final HostPlayer p;
 
@@ -17,6 +19,7 @@ final class AutoSync {
     void start() {
         if (busy) return;
         busy = true;
+        progress = 0;
         status = "Starting…";
         new Thread(this::run, "auto-sync").start();
     }
@@ -34,9 +37,11 @@ final class AutoSync {
             if (n == 0) problem = "Connect another phone first.";
             for (int round = 0; round < 3 && problem == null; round++) {
                 status = (round == 0 ? "Finding each speaker" : round == 1 ? "Measuring exactly" : "Checking the result") + " (" + (round + 1) + " of 3). Please keep quiet…";
+                progress = (round + 0.5f) / 3; // the bar takes its time getting there
                 boolean same = round > 0;
                 p.playListen(same, peers);
                 Net.sleep(round == 0 ? 3400 : 2000);
+                progress = (round + 1) / 3f;
                 SyncMeter.Result r = measure(n + 1, same);
                 if (p.testMode() != HostPlayer.LISTEN) problem = "The measurement was interrupted. Try again.";
                 else if (r == null) problem = round == 0 ? "Couldn't hear every speaker clearly. Turn the volume up, keep the room quiet and try again." : "The result didn't hold, so nothing was changed. Try again in a quieter room.";

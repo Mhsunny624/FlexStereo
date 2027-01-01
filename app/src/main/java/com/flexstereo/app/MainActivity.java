@@ -29,6 +29,8 @@ public final class MainActivity extends Activity {
     private TextView scan;
     private boolean autoConnect;
     private HostScreen host;
+    private UpdateBox updateBox;
+    private Blob waiting;
     private final Runnable refresher = new Runnable() {
         @Override public void run() { refresh(); handler.postDelayed(this, 250); }
     };
@@ -55,7 +57,7 @@ public final class MainActivity extends Activity {
         if (StereoService.instance == null && p.getBoolean("auto", true) && !role.isEmpty()) begin(role, role.equals("client") ? p.getString("address", "") : "");
     }
     @Override protected void onStop() { super.onStop(); handler.removeCallbacks(refresher); }
-    @Override protected void onDestroy() { if (host != null) host.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (updateBox != null) updateBox.dialog.dismiss(); if (host != null) host.destroy(); super.onDestroy(); }
 
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
@@ -89,6 +91,12 @@ public final class MainActivity extends Activity {
             Ui.put(updateButton, "Update to 1.0." + Updater.available);
             updateButton.setEnabled(!Updater.busy);
         } else refreshClient(s.client);
+    }
+
+    void update() {
+        if (updateBox != null) updateBox.dialog.dismiss();
+        Updater.install(this);
+        updateBox = new UpdateBox(this, ui);
     }
 
     static String sync(StereoService s) {
@@ -136,7 +144,7 @@ public final class MainActivity extends Activity {
         }
         problem = ui.text("", 14, Ui.RED);
         c.addView(problem, ui.wide(-2, 12));
-        updateButton = ui.button("", v -> Updater.install(this));
+        updateButton = ui.button("", v -> update());
         c.addView(updateButton, ui.wide(-2, 16));
         c.addView(new View(this), new LinearLayout.LayoutParams(1, ui.dp(12), 1));
         version = ui.text("", 14, Ui.DIM);
@@ -231,7 +239,11 @@ public final class MainActivity extends Activity {
         side.setGravity(Gravity.CENTER);
         stateDot = ui.dot(Ui.ORANGE);
         state = ui.text("", 15, Ui.LIGHT);
-        LinearLayout line = ui.line(stateDot, state);
+        waiting = new Blob(this, Ui.ORANGE, 0);
+        LinearLayout.LayoutParams w = new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26));
+        w.setMarginEnd(ui.dp(8));
+        waiting.setLayoutParams(w);
+        LinearLayout line = ui.line(waiting, stateDot, state);
         line.setGravity(Gravity.CENTER);
 
         art = new ArtView(this, ui.dp(20));
@@ -277,7 +289,7 @@ public final class MainActivity extends Activity {
         scan.setMinHeight(ui.dp(48));
         scan.setOnClickListener(v -> scan());
         a.addView(scan);
-        updateButton = ui.button("", v -> Updater.install(this));
+        updateButton = ui.button("", v -> update());
         updateButton.setTextColor(Ui.LIGHT);
         updateButton.setBackground(ui.round(0x24FFFFFF, 18));
         b.addView(updateButton, ui.wide(54, 0));
@@ -304,6 +316,9 @@ public final class MainActivity extends Activity {
         speaker.setColor(color);
         Ui.put(side, !on ? "Looking for the host" : c.channel == Phone.LEFT ? "Playing the left side" : c.channel == Phone.RIGHT ? "Playing the right side" : "Playing both sides");
         Ui.paintDot(stateDot, on ? Ui.GREEN : Ui.ORANGE);
+        boolean still = on && c.clock.ready();
+        Ui.show(waiting, !still);
+        Ui.show(stateDot, still);
         Ui.put(state, !on ? c.status : c.clock.ready() ? "In sync with the host phone" : "Syncing…");
         Stream st = c.stream;
         String t = c.title != null ? c.title : st != null ? st.title : "Waiting for music";

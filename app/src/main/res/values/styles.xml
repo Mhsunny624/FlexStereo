@@ -19,6 +19,9 @@
     <style name="DayBlue" parent=""><item name="android:colorAccent">#2C5BC0</item></style>
     <style name="DayPink" parent=""><item name="android:colorAccent">#B03358</item></style>
     <style name="DayLime" parent=""><item name="android:colorAccent">#5A6800</item></style>
+    <!-- Only used on Android 12 and later, which has these colours -->
+    <style name="Wallpaper" parent=""><item name="android:colorAccent">@android:color/system_accent1_200</item></style>
+    <style name="DayWallpaper" parent=""><item name="android:colorAccent">@android:color/system_accent1_600</item></style>
     <color name="bg">#0C1513</color>
     <color name="day">#F1F6F4</color>
 </resources>

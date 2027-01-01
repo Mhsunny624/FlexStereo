@@ -122,23 +122,33 @@ final class HostPages {
         for (int i = 0; i < Ui.ACCENTS.length; i++) {
             int n = i;
             ImageButton b = ui.icon(i == accent ? R.drawable.ic_check : R.drawable.ic_blank, Ui.ACCENT_NAMES[i] + (i == accent ? ", chosen" : ""), 56, v -> { prefs.edit().putInt("accent", n).apply(); h.close(); h.a.recreate(); });
-            b.setColorFilter(Ui.ON_ACCENT);
+            b.setColorFilter(Ui.day ? 0xFFFFFFFF : Ui.INK);
             b.setBackground(ui.round(Ui.day ? Ui.DAY_ACCENTS[i] : Ui.ACCENTS[i], 20));
             ((LinearLayout.LayoutParams) b.getLayoutParams()).setMarginEnd(ui.dp(12));
             dots.addView(b);
         }
         c.addView(dots, ui.wide(-2, 8));
+        if (Ui.canMatchWallpaper()) {
+            Switch match = ui.toggle("Match my wallpaper", accent == Ui.WALLPAPER);
+            match.setOnCheckedChangeListener((v, yes) -> { prefs.edit().putInt("accent", yes ? Ui.WALLPAPER : 0).apply(); h.close(); h.a.recreate(); });
+            c.addView(match, ui.wide(56, 12));
+        }
         c.addView(ui.bold(ui.text("Starting", 18, Ui.WHITE)), ui.wide(-2, 20));
         Switch auto = ui.toggle("Connect when I open the app", prefs.getBoolean("auto", true));
         auto.setOnCheckedChangeListener((v, yes) -> prefs.edit().putBoolean("auto", yes).apply());
         c.addView(auto, ui.wide(56, 8));
+        c.addView(ui.bold(ui.text("Lyrics", 18, Ui.WHITE)), ui.wide(-2, 20));
+        Switch online = ui.toggle("Find missing lyrics online", prefs.getBoolean("onlineLyrics", true));
+        online.setOnCheckedChangeListener((v, yes) -> { prefs.edit().putBoolean("onlineLyrics", yes).apply(); h.lyricsAgain(); });
+        c.addView(online, ui.wide(56, 8));
+        c.addView(ui.text("Sends the song's title and artist to lrclib.net when its file has no lyrics.", 13, Ui.DIM), ui.wide(-2, 4));
         c.addView(ui.bold(ui.text("Sound", 18, Ui.WHITE)), ui.wide(-2, 20));
         c.addView(ui.link("Equalizer", "Bands, bass, treble and presets", v -> equalizer(h)), ui.wide(-2, 8));
         c.addView(ui.link("Speakers", "Volume, left and right, and sync", v -> h.showSpeakers()), ui.wide(-2, 8));
         c.addView(ui.bold(ui.text("About", 18, Ui.WHITE)), ui.wide(-2, 20));
         h.updateRow = ui.text("", 15, Ui.DIM);
         c.addView(h.updateRow);
-        h.updateButton = ui.button("", v -> { if (Updater.available > 0) Updater.install(h.a); else Updater.check(h.a); });
+        h.updateButton = ui.button("", v -> { if (Updater.available > 0) h.a.update(); else Updater.check(h.a); });
         c.addView(h.updateButton, ui.wide(-2, 6));
         h.refresh();
         page.dialog.show();
