@@ -296,13 +296,13 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshClient(ClientLink c) {
-        boolean left = c.channel == 0, on = c.connected();
-        int color = left ? Ui.GLOW : Ui.ORANGE;
+        boolean on = c.connected();
+        int color = Ui.side(c.channel);
         Ui.show(scan, !on);
         Ui.show(updateButton, Updater.available > 0);
         Ui.put(updateButton, "Update to 1.0." + Updater.available);
         speaker.setColor(color);
-        Ui.put(side, !on ? "Looking for the host" : left ? "Playing the left side" : "Playing the right side");
+        Ui.put(side, !on ? "Looking for the host" : c.channel == Phone.LEFT ? "Playing the left side" : c.channel == Phone.RIGHT ? "Playing the right side" : "Playing both sides");
         Ui.paintDot(stateDot, on ? Ui.GREEN : Ui.ORANGE);
         Ui.put(state, !on ? c.status : c.clock.ready() ? "In sync with the host phone" : "Syncing…");
         Stream st = c.stream;

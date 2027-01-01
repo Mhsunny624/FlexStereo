@@ -90,14 +90,17 @@ final class HostScreen {
     Button updateButton;
     // Speakers page and other sheets
     private Dialog sheet;
-    private SpeakerView leftSpeaker, rightSpeaker;
     private Button clicks, sides, autoButton;
     private View stateDot;
     private ImageView code;
     private LinearLayout codeCard;
     private String codeFor = "";
-    private TextView autoText, stateText, leftName, rightName, hostVolumeText, hostVolumeValue, peerVolumeText, peerVolumeValue, delayText, detail;
-    private SeekBar hostVolume, peerVolume, delayBar;
+    private TextView autoText, stateText, detail, addPhone;
+    private LinearLayout picturesBox, volumeBox, delayBox;
+    private String shownPhones = "";
+    private boolean showCode;
+    /** Keep the sliders in step with changes made elsewhere. */
+    private final List<Runnable> sliders = new ArrayList<>();
     private boolean speakers;
 
     HostScreen(MainActivity a, StereoService s) {
@@ -597,7 +600,7 @@ final class HostScreen {
     // ---- Automatic sync ----
 
     private void startAutoSync() {
-        if (!service.hostLink.connected()) { Toast.makeText(a, "Connect the second phone first", Toast.LENGTH_SHORT).show(); return; }
+        if (!service.hostLink.connected()) { Toast.makeText(a, "Connect another phone first", Toast.LENGTH_SHORT).show(); return; }
         if (a.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) microphone(true);
         else a.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 2);
     }
@@ -668,7 +671,7 @@ final class HostScreen {
         Status now = status();
         Ui.put(strip, now.title);
         Ui.put(stripDetail, now.detail);
-        Ui.put(stripVolume, p.sameVolume ? Math.round(p.hostVolume * 100) + "%" : "");
+        Ui.put(stripVolume, p.sameVolume ? Math.round(p.me.volume * 100) + "%" : "");
         if (homeState != null) {
             Ui.put(homeState, p.error.isEmpty() ? now.title : p.error);
             Ui.put(homeDetail, now.detail);
@@ -677,18 +680,26 @@ final class HostScreen {
         if (speakers) refreshSpeakers(test, now);
     }
 
-    private static final class Status { boolean good; String title, detail, here, there; }
+    private static final class Status { boolean good, alone; String title, detail; }
+
+    /** A name for the phone's speaker that tells it from the others. */
+    private String label(Phone x) {
+        if (x.speaker.isEmpty()) return x == p.me ? "This phone" : x.name;
+        for (Phone o : p.phones()) if (o != x && o.speaker.equals(x.speaker)) return x.speaker + (x == p.me ? " (this phone)" : " (" + x.name + ")");
+        return x.speaker;
+    }
+    private static String sideName(int channel) { return channel == Phone.LEFT ? "left" : channel == Phone.RIGHT ? "right" : "both sides"; }
 
     private Status status() {
         Status s = new Status();
-        boolean on = service.hostLink.connected();
-        String speaker = service.speakerName(), other = service.hostLink.peerName();
-        s.good = on && !speaker.isEmpty();
-        s.here = (speaker.isEmpty() ? "No speaker" : speaker) + ", this phone";
-        s.there = on ? other : "Not connected";
-        s.title = !on ? "Waiting for the second phone" : speaker.isEmpty() ? "No Bluetooth speaker yet" : "Both phones connected";
-        s.detail = !on ? "Open FlexStereo on it and tap Join" : speaker.isEmpty() ? "Connect one to this phone"
-                : p.swapped ? other + " left, " + speaker + " right" : speaker + " left, " + other + " right";
+        List<Phone> all = p.phones();
+        s.alone = all.size() == 1;
+        boolean speaker = !p.me.speaker.isEmpty();
+        s.good = !s.alone && speaker;
+        s.title = s.alone ? "Waiting for the second phone" : !speaker ? "No Bluetooth speaker yet" : all.size() == 2 ? "Both phones connected" : all.size() + " phones connected";
+        StringJoiner j = new StringJoiner(", ");
+        for (Phone x : all) j.add(label(x) + " " + sideName(x.channel));
+        s.detail = s.alone ? "Open FlexStereo on it and tap Join" : !speaker ? "Connect one to this phone" : j.toString();
         return s;
     }
 
@@ -1365,54 +1376,35 @@ final class HostScreen {
         c.addView(state);
         codeFor = "";
         code = new ImageView(a);
-        code.setContentDescription("Code for the second phone to scan");
+        code.setContentDescription("Code for the other phone to scan");
         code.setBackground(ui.round(0xFFFFFFFF, 14));
         code.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
         codeCard = ui.line();
         codeCard.setBackground(ui.round(Ui.PANEL, 24));
         codeCard.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14));
         codeCard.addView(code, new LinearLayout.LayoutParams(ui.dp(132), ui.dp(132)));
-        TextView how = ui.text("On the second phone, tap Join, then \"Scan the host's code instead\", and point it here.", 15, Ui.WHITE);
+        TextView how = ui.text("On the other phone, tap Join, then \"Scan the host's code instead\", and point it here.", 15, Ui.WHITE);
         how.setPadding(ui.dp(14), 0, 0, 0);
         codeCard.addView(how, new LinearLayout.LayoutParams(0, -2, 1));
         c.addView(codeCard, ui.wide(-2, 14));
 
-        leftSpeaker = new SpeakerView(a, Ui.GLOW, level);
-        rightSpeaker = new SpeakerView(a, Ui.ORANGE, level);
-        leftName = ui.text("", 14, Ui.DIM);
-        rightName = ui.text("", 14, Ui.DIM);
-        ImageButton swap = ui.icon(R.drawable.ic_swap, "Swap left and right", 48, v -> { Ui.tick(v); p.swapped = !p.swapped; service.saveSettings(); refresh(); });
-        swap.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.RIPPLE), ui.round(Ui.BUTTON, 24), null));
-        LinearLayout pair = ui.line();
-        pair.setGravity(Gravity.TOP);
-        pair.addView(side(leftSpeaker, "Left", leftName), new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams mid = new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48));
-        mid.topMargin = ui.dp(56);
-        pair.addView(swap, mid);
-        pair.addView(side(rightSpeaker, "Right", rightName), new LinearLayout.LayoutParams(0, -2, 1));
-        c.addView(pair, ui.wide(-2, 22));
-
-        hostVolumeText = ui.bold(ui.text("", 17, Ui.WHITE));
-        hostVolumeValue = ui.heading("", 26);
-        hostVolume = ui.slider(100, Math.round(p.hostVolume * 100), v -> { service.changeHostVolume(v / 100f); refresh(); }, "Volume");
-        peerVolumeText = ui.bold(ui.text("Second phone", 17, Ui.WHITE));
-        peerVolumeValue = ui.heading("", 26);
-        peerVolume = ui.slider(100, Math.round(p.peerVolume * 100), v -> { service.changePeerVolume(v / 100f); refresh(); }, "Second phone's volume");
-        LinearLayout volume = ui.column();
-        volume.setBackground(ui.round(Ui.PANEL, 26));
-        volume.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(4));
-        volume.addView(ends(hostVolumeText, hostVolumeValue)); volume.addView(hostVolume);
-        LinearLayout second = ui.column();
-        second.addView(ends(peerVolumeText, peerVolumeValue)); second.addView(peerVolume);
-        Ui.show(second, !p.sameVolume);
-        volume.addView(second);
-        c.addView(volume, ui.wide(-2, 24));
+        addPhone = ui.bold(ui.text("", 15, Ui.ACCENT));
+        addPhone.setMinHeight(ui.dp(48));
+        addPhone.setGravity(Gravity.CENTER_VERTICAL);
+        addPhone.setOnClickListener(v -> { showCode = !showCode; refresh(); });
+        c.addView(addPhone);
+        picturesBox = ui.column();
+        c.addView(picturesBox, ui.wide(-2, 12));
+        volumeBox = ui.column();
+        volumeBox.setBackground(ui.round(Ui.PANEL, 26));
+        volumeBox.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(4));
+        c.addView(volumeBox, ui.wide(-2, 20));
 
         Switch separate = ui.toggle("Set each speaker separately", !p.sameVolume);
-        separate.setOnCheckedChangeListener((v, on) -> { service.setSameVolume(!on); Ui.show(second, on); refresh(); });
+        separate.setOnCheckedChangeListener((v, on) -> { service.setSameVolume(!on); shownPhones = ""; refresh(); });
         c.addView(separate, ui.wide(56, 10));
 
-        autoText = ui.text("", 14, Ui.DIM);
+        autoText = ui.text("", 15, Ui.DIM);
         autoButton = ui.button("Sync automatically", v -> startAutoSync());
         autoButton.setTextColor(Ui.ON_ACCENT);
         autoButton.setBackground(ui.round(Ui.ACCENT, 18));
@@ -1421,17 +1413,18 @@ final class HostScreen {
         auto.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(14));
         auto.addView(autoText); auto.addView(autoButton, ui.wide(54, 10));
         c.addView(auto, ui.wide(-2, 10));
+        Switch match = ui.toggle("Match the speakers' loudness", p.matchLoudness);
+        match.setOnCheckedChangeListener((v, on) -> { p.matchLoudness = on; service.saveSettings(); });
+        c.addView(match, ui.wide(56, 10));
 
         LinearLayout tune = ui.column();
         tune.setPadding(ui.dp(14), 0, ui.dp(14), ui.dp(14));
         sides = ui.button("Left/right check", v -> test(HostPlayer.SIDES));
         clicks = ui.button("Sync clicks", v -> test(HostPlayer.CLICKS));
-        tune.addView(ui.text("Play the sync clicks, then move the slider until two clicks become one.", 14, Ui.DIM));
+        tune.addView(ui.text("Play the sync clicks, then move a slider until the clicks become one.", 14, Ui.DIM));
         tune.addView(ui.row(sides, clicks), ui.wide(-2, 8));
-        delayText = ui.bold(ui.text("", 15, Ui.WHITE));
-        delayBar = ui.slider(1000, p.delay + 500, v -> setDelay(v - 500), "Delay");
-        tune.addView(delayText, ui.wide(-2, 10)); tune.addView(delayBar);
-        tune.addView(ui.row(ui.button("−5 ms", v -> nudge(-5)), ui.button("Reset", v -> nudge(-p.delay)), ui.button("+5 ms", v -> nudge(5))));
+        delayBox = ui.column();
+        tune.addView(delayBox, ui.wide(-2, 8));
         detail = ui.text("", 13, Ui.DIM);
         tune.addView(detail, ui.wide(-2, 8));
         tune.setVisibility(View.GONE);
@@ -1467,6 +1460,8 @@ final class HostScreen {
         c.addView(ui.row(leave, quit), ui.wide(-2, 14));
 
         speakers = true;
+        shownPhones = "";
+        showCode = false;
         refresh();
         made.dialog.show();
     }
@@ -1497,16 +1492,92 @@ final class HostScreen {
         return made;
     }
 
-    private View side(View picture, String name, TextView who) {
+    /** Draws the pictures, volumes and delays again after a phone joins, leaves or changes side. */
+    private void buildPhones() {
+        picturesBox.removeAllViews();
+        volumeBox.removeAllViews();
+        delayBox.removeAllViews();
+        sliders.clear();
+        List<Phone> all = p.phones(), shownAs = new ArrayList<>(all);
+        int[] order = {0, 2, 1}; // left, right, and both sides in between
+        shownAs.sort(Comparator.comparingInt(x -> order[x.channel]));
+        int n = shownAs.size(), w = n <= 2 ? 120 : n == 3 ? 92 : 72;
+        boolean pair = n == 2 && all.get(0).channel != all.get(1).channel;
+        LinearLayout row = ui.line();
+        row.setGravity(Gravity.TOP);
+        SpeakerView.Level level = () -> service.out.renderer.level;
+        for (int i = 0; i < n; i++) {
+            Phone x = shownAs.get(i);
+            if (i == 1 && pair) {
+                LinearLayout.LayoutParams mid = new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48));
+                mid.topMargin = ui.dp(56);
+                ImageButton b = ui.icon(R.drawable.ic_swap, "Swap left and right", 48, v -> swap());
+                b.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.RIPPLE), ui.round(Ui.BUTTON, 24), null));
+                row.addView(b, mid);
+            }
+            String side = x.channel == Phone.LEFT ? "Left" : x.channel == Phone.RIGHT ? "Right" : "Both sides";
+            View t = tile(new SpeakerView(a, Ui.side(x.channel), level), w, side, label(x));
+            t.setContentDescription(label(x) + ", " + side + ". Tap to change its side.");
+            t.setOnClickListener(v -> chooseSide(v, x));
+            ui.press(t);
+            row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        if (n == 1) {
+            boolean right = p.me.channel != Phone.RIGHT;
+            View t = tile(new SpeakerView(a, Ui.side(right ? Phone.RIGHT : Phone.LEFT), null), w, right ? "Right" : "Left", "Not connected");
+            t.setAlpha(0.45f);
+            row.addView(t, right ? 1 : 0, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        picturesBox.addView(row);
+        TextView tip = ui.text(n == 1 ? "" : "Tap a speaker to change its side.", 13, Ui.DIM);
+        tip.setGravity(Gravity.CENTER);
+        if (n > 1) picturesBox.addView(tip, ui.wide(-2, 8));
+        if (n > 2) picturesBox.addView(ui.button("Swap left and right", v -> swap()), ui.wide(-2, 4));
+
+        for (Phone x : p.sameVolume ? Collections.singletonList(p.me) : all) {
+            TextView name = ui.bold(ui.oneLine(p.sameVolume ? n > 2 ? "Volume on all" : "Volume on both" : label(x), 17, Ui.WHITE)), value = ui.heading("", 26);
+            SeekBar bar = ui.slider(100, 0, v -> { service.changeVolume(x, v / 100f); refresh(); }, name.getText() + " volume");
+            volumeBox.addView(ends(name, value));
+            volumeBox.addView(bar);
+            sliders.add(() -> { int v = Math.round(x.volume * 100); Ui.put(value, v + "%"); if (!bar.isPressed()) bar.setProgress(v); });
+        }
+        for (Phone x : all) {
+            if (x == p.me) continue;
+            TextView text = ui.bold(ui.text("", 15, Ui.WHITE));
+            SeekBar bar = ui.slider(1000, 500, v -> setOffset(x, v - 500), label(x) + " delay");
+            delayBox.addView(text, ui.wide(-2, 6));
+            delayBox.addView(bar);
+            delayBox.addView(ui.row(ui.button("−0.5 ms", v -> setOffset(x, x.offset - 0.5)), ui.button("Reset", v -> setOffset(x, 0)), ui.button("+0.5 ms", v -> setOffset(x, x.offset + 0.5))));
+            sliders.add(() -> {
+                double ms = x.offset;
+                Ui.put(text, label(x) + (Math.abs(ms) < 0.05 ? ": same time as this phone" : String.format(Locale.US, ": %.1f ms %s than this phone", Math.abs(ms), ms > 0 ? "later" : "earlier")));
+                if (!bar.isPressed()) bar.setProgress((int) Math.round(ms) + 500);
+            });
+        }
+        if (n == 1) delayBox.addView(ui.text("Connect another phone to set its delay.", 14, Ui.DIM));
+    }
+    private View tile(View picture, int width, String name, String who) {
         LinearLayout c = ui.column();
         c.setGravity(Gravity.CENTER_HORIZONTAL);
-        c.addView(picture, new LinearLayout.LayoutParams(ui.dp(120), ui.dp(166)));
-        TextView t = ui.bold(ui.text(name, 18, Ui.WHITE));
-        t.setGravity(Gravity.CENTER); who.setGravity(Gravity.CENTER);
-        who.setPadding(0, 0, 0, 0);
-        c.addView(t, ui.wide(-2, 6)); c.addView(who);
+        c.addView(picture, new LinearLayout.LayoutParams(ui.dp(width), ui.dp(width * 1.387f)));
+        TextView t = ui.bold(ui.text(name, width < 90 ? 15 : 18, Ui.WHITE)), w = ui.text(who, width < 90 ? 13 : 14, Ui.DIM);
+        t.setGravity(Gravity.CENTER); w.setGravity(Gravity.CENTER);
+        w.setPadding(ui.dp(2), 0, ui.dp(2), 0);
+        c.addView(t, ui.wide(-2, 6)); c.addView(w);
         return c;
     }
+    private void swap() {
+        Ui.tick(root);
+        for (Phone x : p.phones()) if (x.channel != Phone.BOTH) service.setSide(x, 1 - x.channel);
+        refresh();
+    }
+    private void chooseSide(View anchor, Phone x) {
+        PopupMenu m = new PopupMenu(a, anchor);
+        String[] names = {"Left", "Right", "Both sides"};
+        for (int i = 0; i < 3; i++) { int side = i; add(m, names[i], () -> { service.setSide(x, side); refresh(); }); }
+        m.show();
+    }
+    private void setOffset(Phone x, double ms) { x.offset = Math.max(-500, Math.min(500, ms)); service.saveTuning(); refresh(); }
     private View ends(TextView left, TextView right) {
         LinearLayout l = ui.line();
         l.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
@@ -1516,29 +1587,29 @@ final class HostScreen {
 
     private void refreshSpeakers(int test, Status now) {
         List<String> ips = HostLink.addresses();
+        List<Phone> all = p.phones();
+        StringBuilder is = new StringBuilder().append(p.sameVolume);
+        for (Phone x : all) is.append('|').append(x.id).append(x.channel).append(x.speaker);
+        if (!is.toString().equals(shownPhones)) { shownPhones = is.toString(); buildPhones(); }
+        for (Runnable r : sliders) r.run();
         Ui.paintDot(stateDot, now.good ? Ui.GREEN : Ui.ORANGE);
-        Ui.put(stateText, now.title.startsWith("Waiting") ? now.title + ". " + now.detail + ". This phone's address: "
-                + (ips.isEmpty() ? "no Wi-Fi or hotspot" : String.join(" or ", ips)) : now.good ? now.title : now.title + ". " + now.detail);
-        Ui.put(leftName, p.swapped ? now.there : now.here);
-        Ui.put(rightName, p.swapped ? now.here : now.there);
-        boolean alone = !service.hostLink.connected() && !ips.isEmpty();
-        Ui.show(codeCard, alone);
-        if (alone && !codeFor.equals(ips.toString())) { codeFor = ips.toString(); code.setImageBitmap(HostPages.code(ips)); }
-        Ui.put(autoText, !autoSync.status.isEmpty() ? autoSync.status : "Put this phone between the speakers. It plays a few chirps and listens with its microphone.");
+        Ui.put(stateText, now.alone ? now.title + ". " + now.detail + ". This phone's address: " + (ips.isEmpty() ? "no Wi-Fi or hotspot" : String.join(" or ", ips))
+                : now.good ? now.title : now.title + ". " + now.detail);
+        Ui.show(addPhone, !now.alone && all.size() < Phone.MAX);
+        Ui.put(addPhone, showCode ? "Hide the code" : "Add another phone (" + all.size() + " of " + Phone.MAX + ")");
+        boolean code = (now.alone || showCode && all.size() < Phone.MAX) && !ips.isEmpty();
+        Ui.show(codeCard, code);
+        if (code && !codeFor.equals(ips.toString())) { codeFor = ips.toString(); this.code.setImageBitmap(HostPages.code(ips)); }
+        boolean fresh = false, saved = true;
+        for (Phone x : all) if (x != p.me) { fresh |= !x.synced; saved &= x.remembered || x.synced; }
+        Ui.put(autoText, !autoSync.status.isEmpty() && (autoSync.busy || !fresh || autoSync.failed) ? autoSync.status
+                : (now.alone ? "" : saved ? "Using the sync saved for these speakers. " : "These speakers aren't synced yet. ") + "Put this phone where you sit and listen, then tap the button.");
         Ui.put(autoButton, autoSync.busy ? "Listening…" : "Sync automatically");
         autoButton.setEnabled(!autoSync.busy);
         autoButton.setAlpha(autoSync.busy ? 0.5f : 1);
-        if (!delayBar.isPressed()) delayBar.setProgress(p.delay + 500);
         Ui.put(detail, MainActivity.sync(service));
         Ui.put(clicks, test == HostPlayer.CLICKS ? "Stop clicks" : "Sync clicks");
         Ui.put(sides, test == HostPlayer.SIDES ? "Stop check" : "Left/right check");
-        int ms = p.delay, hv = Math.round(p.hostVolume * 100), pv = Math.round(p.peerVolume * 100);
-        Ui.put(delayText, ms == 0 ? "No delay" : ms > 0 ? "This phone's speaker delayed " + ms + " ms" : "Other speaker delayed " + -ms + " ms");
-        Ui.put(hostVolumeText, p.sameVolume ? "Volume on both" : "This phone");
-        Ui.put(hostVolumeValue, hv + "%");
-        Ui.put(peerVolumeValue, pv + "%");
-        if (!hostVolume.isPressed()) hostVolume.setProgress(hv);
-        if (!peerVolume.isPressed()) peerVolume.setProgress(pv);
     }
 
     private void test(int kind) {
@@ -1546,6 +1617,4 @@ final class HostScreen {
         else { service.requestFocus(); p.playTest(kind); }
         refresh();
     }
-    private void nudge(int by) { delayBar.setProgress(Math.max(0, Math.min(1000, p.delay + by + 500))); setDelay(delayBar.getProgress() - 500); }
-    private void setDelay(int ms) { p.delay = ms; service.saveSettings(); refresh(); }
 }

@@ -13,6 +13,8 @@ import android.widget.*;
 final class Ui {
     /** The same in every theme. INK and LIGHT are for the player, which is always dark. */
     static final int INK = 0xFF0C1513, LIGHT = 0xFFF3F8F6, ORANGE = 0xFFF2B071, GREEN = 0xFF4FC46A, SOFT_RED = 0xFFFFB4A8;
+    static final int LILAC = 0xFFC3B4F5;
+    static int side(int channel) { return channel == Phone.LEFT ? GLOW : channel == Phone.RIGHT ? ORANGE : LILAC; }
     static final int DARK = 0, BLACK = 1, DAY = 2, SYSTEM = 3;
     static final int[] ACCENTS = {0xFF5EC8B8, 0xFF8FB8FF, 0xFFF28FA6, 0xFFD6E46A}, DAY_ACCENTS = {0xFF0B7468, 0xFF2C5BC0, 0xFFB03358, 0xFF5A6800};
     static final String[] ACCENT_NAMES = {"Teal", "Blue", "Pink", "Lime"};

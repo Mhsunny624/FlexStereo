@@ -9,7 +9,13 @@ import java.nio.charset.StandardCharsets;
 final class ClientLink {
     final ClockSync clock = new ClockSync();
     volatile Stream stream;
-    volatile int channel = 1, delayMs;
+    volatile int channel = 1;
+    volatile double delayMs;
+    /** Turns this speaker down to match the others. */
+    volatile float gain = 1;
+    /** Name of the Bluetooth speaker in use, for the host. */
+    private volatile String speaker = "";
+    private volatile boolean exactHost;
     /** Volume asked for by the host, or -1 before it has said. */
     volatile float volume = -1;
     private final java.util.concurrent.atomic.AtomicInteger report = new java.util.concurrent.atomic.AtomicInteger(-1);
@@ -19,7 +25,7 @@ final class ClientLink {
     volatile byte[] art;
     volatile boolean playing;
     /** The host closed the session, so there is nothing to reconnect to. */
-    volatile boolean ended;
+    volatile boolean ended, full;
     private volatile DataOutputStream commands;
     /** Equalizer settings from the host. */
     volatile float[] eq = new float[Equalizer.SIZE];
@@ -33,6 +39,15 @@ final class ClientLink {
     ClientLink(String name, String address) { this.name = name; this.address = address; }
     void setAddress(String a) { address = a; Net.close(search); }
 
+    void setSpeaker(String s) {
+        if (s.equals(speaker)) return;
+        speaker = s;
+        tellSpeaker();
+    }
+    private void tellSpeaker() {
+        DataOutputStream o = commands;
+        if (o != null && exactHost) new Thread(() -> { try { synchronized (o) { o.writeByte(Net.SPEAKER); o.writeUTF(speaker); } } catch (IOException ignored) { } }).start();
+    }
     void reportVolume(float v) { report.set(Math.round(v * 100)); }
 
     /** 0 play or pause, 1 next, 2 previous. */
@@ -101,7 +116,10 @@ final class ClientLink {
             title = artist = null;
             art = null;
             write(out, Net.MODERN);
+            exactHost = false;
+            gain = 1;
             write(out, Net.WITH_EQ);
+            write(out, Net.EXACT);
             commands = out;
             clock.reset();
             volume = -1;
@@ -133,7 +151,7 @@ final class ClientLink {
                 ByteBuffer v = ByteBuffer.wrap(b);
                 if (v.getLong(0) == sent) clock.add(sent, v.getLong(8), got);
             } catch (IOException ignored) { }
-            Net.sleep(clock.ready() ? 500 : 40);
+            Net.sleep(clock.ready() ? 300 : 40);
         }
     }
 
@@ -183,6 +201,15 @@ final class ClientLink {
                     eq = g;
                     break;
                 }
+                case Net.TUNE: {
+                    double ms = in.readDouble();
+                    float g = in.readFloat();
+                    if (ms >= 0 && ms <= 2000) delayMs = ms;
+                    gain = g >= 0 && g <= 1 ? g : 1;
+                    break;
+                }
+                case Net.EXACT_HOST: exactHost = true; tellSpeaker(); break;
+                case Net.FULL: full = true; ended = true; running = false; return;
                 case Net.BYE: ended = true; running = false; return;
                 case Net.PING: break;
                 default: throw new IOException("bad message");

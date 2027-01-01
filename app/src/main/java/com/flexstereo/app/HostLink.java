@@ -7,15 +7,18 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Host side: announces itself, answers clock requests and sends audio to one second phone. */
+/** Host side: announces itself, answers clock requests and sends audio to up to three other phones. */
 final class HostLink {
     interface Listener {
-        void onJoined();
-        /** The second phone's own volume was changed. */
-        default void onVolume(float v) { }
-        /** The second phone can show songs and send commands. */
-        default void onReady() { }
-        default void onEqReady() { }
+        /** Sets up the phone's side, volume and delay, before anything is sent to it. */
+        void onJoined(Peer p);
+        /** A phone's own volume was changed. */
+        default void onVolume(Peer p, float v) { }
+        /** The phone can show songs and send commands. */
+        default void onReady(Peer p) { }
+        default void onEqReady(Peer p) { }
+        default void onSpeaker(Peer p) { }
+        default void onLeft(Peer p) { }
         /** 0 play or pause, 1 next, 2 previous. */
         default void onCommand(int c) { }
     }
@@ -23,7 +26,7 @@ final class HostLink {
     private final Listener listener;
     private final String name;
     private volatile boolean running = true;
-    private volatile Peer peer;
+    private final List<Peer> peers = new CopyOnWriteArrayList<>();
     private ServerSocket server;
     private DatagramSocket clock, beacon;
 
@@ -45,22 +48,18 @@ final class HostLink {
 
     void stop() {
         Net.close(server); Net.close(clock); Net.close(beacon);
-        Peer p = peer;
-        if (p == null) { running = false; return; }
-        if (p.modern) send(Net.BYE, d -> { });
-        new Thread(() -> { Net.sleep(300); running = false; p.close(); }).start(); // time for the goodbye to go out
+        if (peers.isEmpty()) { running = false; return; }
+        for (Peer p : peers) if (p.modern) send(p, Net.BYE, d -> { });
+        new Thread(() -> { Net.sleep(300); running = false; for (Peer p : peers) p.close(); }).start(); // time for the goodbye to go out
     }
 
-    boolean connected() { return peer != null; }
-    String peerName() { Peer p = peer; return p == null ? "" : p.name; }
+    boolean connected() { return !peers.isEmpty(); }
+    List<Peer> peers() { return new ArrayList<>(peers); }
 
     private void acceptLoop() {
         while (running) {
             try {
-                Socket s = server.accept();
-                Peer old = peer;
-                if (old != null) old.close();
-                new Peer(s).start();
+                new Peer(server.accept()).start();
             } catch (IOException e) { if (running) Net.sleep(300); }
         }
     }
@@ -112,16 +111,20 @@ final class HostLink {
 
     private interface Body { void write(DataOutputStream d) throws IOException; }
 
-    private void send(byte type, Body body) {
-        Peer p = peer;
-        if (p == null) return;
+    private static byte[] message(byte type, Body body) {
         try {
             ByteArrayOutputStream b = new ByteArrayOutputStream();
             DataOutputStream d = new DataOutputStream(b);
             d.writeByte(type);
             body.write(d);
-            p.offer(b.toByteArray());
-        } catch (IOException ignored) { }
+            return b.toByteArray();
+        } catch (IOException e) { throw new UncheckedIOException(e); }
+    }
+    private static void send(Peer p, byte type, Body body) { p.offer(message(type, body)); }
+    private void send(byte type, Body body) {
+        if (peers.isEmpty()) return;
+        byte[] m = message(type, body);
+        for (Peer p : peers) p.offer(m);
     }
 
     void sendStart(Stream s) {
@@ -129,31 +132,36 @@ final class HostLink {
         send(Net.START, d -> { d.writeInt(s.epoch); d.writeInt(s.rate); d.writeLong(s.startNs); d.writeUTF(s.title); });
     }
     void sendStop() { dropQueuedAudio(); send(Net.STOP, d -> { }); }
-    void sendSettings(int channel, float volume, int delayMs) {
-        send(Net.SETTINGS, d -> { d.writeInt(channel); d.writeFloat(volume); d.writeInt(delayMs); });
+    void sendSettings(Peer p, int channel, float volume, double delayMs, float gain) {
+        send(p, Net.SETTINGS, d -> { d.writeInt(channel); d.writeFloat(volume); d.writeInt((int) Math.round(delayMs)); });
+        if (p.exact) send(p, Net.TUNE, d -> { d.writeDouble(delayMs); d.writeFloat(gain); });
     }
-    void sendPcm(int epoch, long frame, short[] pcm, int frames) {
-        if (peer == null) return;
+    private static byte[] pcm(int epoch, long frame, short[] pcm, int frames) {
         ByteBuffer raw = ByteBuffer.allocate(frames * 4);
         raw.asShortBuffer().put(pcm, 0, frames * 2);
-        send(Net.PCM, d -> { d.writeInt(epoch); d.writeLong(frame); d.writeInt(frames); d.write(raw.array()); });
+        return message(Net.PCM, d -> { d.writeInt(epoch); d.writeLong(frame); d.writeInt(frames); d.write(raw.array()); });
     }
-    private boolean modern() { Peer p = peer; return p != null && p.modern; }
-    void sendSong(String title, String artist) { if (modern()) send(Net.SONG, d -> { d.writeUTF(title); d.writeUTF(artist); }); }
-    void sendArt(byte[] jpeg) { if (modern() && jpeg.length <= Net.MAX_ART) send(Net.ART, d -> { d.writeInt(jpeg.length); d.write(jpeg); }); }
-    void sendState(boolean playing) { if (modern()) send(Net.STATE, d -> d.writeBoolean(playing)); }
-    void sendEq(float[] gains) {
-        Peer p = peer;
-        if (p != null && p.withEq) send(Net.EQ, d -> { for (int i = 0; i < Equalizer.SIZE; i++) d.writeFloat(gains[i]); });
+    void sendPcm(int epoch, long frame, short[] pcm, int frames) {
+        if (peers.isEmpty()) return;
+        byte[] m = pcm(epoch, frame, pcm, frames);
+        for (Peer p : peers) p.offer(m);
     }
-    private void dropQueuedAudio() { Peer p = peer; if (p != null) p.queue.removeIf(m -> m[0] == Net.PCM); }
+    void sendPcm(Peer p, int epoch, long frame, short[] pcm, int frames) { p.offer(pcm(epoch, frame, pcm, frames)); }
+    void sendSong(Peer p, String title, String artist) { if (p.modern) send(p, Net.SONG, d -> { d.writeUTF(title); d.writeUTF(artist); }); }
+    void sendArt(Peer p, byte[] jpeg) { if (p.modern && jpeg.length <= Net.MAX_ART) send(p, Net.ART, d -> { d.writeInt(jpeg.length); d.write(jpeg); }); }
+    void sendState(Peer p, boolean playing) { if (p.modern) send(p, Net.STATE, d -> d.writeBoolean(playing)); }
+    void sendEq(Peer p, float[] gains) { if (p.withEq) send(p, Net.EQ, d -> { for (int i = 0; i < Equalizer.SIZE; i++) d.writeFloat(gains[i]); }); }
+    private void dropQueuedAudio() { for (Peer p : peers) p.queue.removeIf(m -> m[0] == Net.PCM); }
 
-    private final class Peer {
+    final class Peer {
         final Socket socket;
         final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>(3000);
-        volatile String name = "";
-        volatile boolean modern, withEq;
+        private volatile boolean modern, withEq, exact;
+        /** Set before the phone is announced. */
+        volatile Phone phone;
         Peer(Socket s) { socket = s; }
+
+        boolean here() { return peers.contains(this); }
 
         void start() { new Thread(this::readLoop, "peer-in").start(); }
 
@@ -165,16 +173,25 @@ final class HostLink {
                 socket.setSoTimeout(6000);
                 DataInputStream in = new DataInputStream(socket.getInputStream());
                 if (!Net.MAGIC.equals(in.readUTF())) return;
-                name = in.readUTF();
-                peer = this;
+                String[] who = in.readUTF().split("\\|", 2); // newer phones add a lasting id after their name
+                phone = new Phone(who.length > 1 ? who[1] : who[0] + "@" + socket.getInetAddress().getHostAddress(), who[0]);
+                for (Peer p : peers) if (p.phone.id.equals(phone.id)) p.close(); // it has come back
+                boolean full;
+                synchronized (peers) {
+                    full = peers.size() >= Phone.MAX - 1;
+                    if (!full) peers.add(this);
+                }
+                if (full) { refuse(in); return; }
+                listener.onJoined(this);
                 new Thread(this::writeLoop, "peer-out").start();
-                listener.onJoined();
                 while (running) {
                     int b = in.readByte();
-                    if (b > 0 && b <= 101 && peer == this) listener.onVolume((b - 1) / 100f);
-                    if (b == Net.MODERN && peer == this) { modern = true; listener.onReady(); }
-                    if (b == Net.WITH_EQ && peer == this) { withEq = true; listener.onEqReady(); }
-                    if (b >= Net.COMMAND && b <= Net.COMMAND + 2 && peer == this) listener.onCommand(b - Net.COMMAND);
+                    if (b > 0 && b <= 101) listener.onVolume(this, (b - 1) / 100f);
+                    if (b == Net.MODERN) { modern = true; listener.onReady(this); }
+                    if (b == Net.WITH_EQ) { withEq = true; listener.onEqReady(this); }
+                    if (b == Net.EXACT) { exact = true; send(this, Net.EXACT_HOST, d -> { }); listener.onSpeaker(this); }
+                    if (b == Net.SPEAKER) { phone.speaker = in.readUTF(); listener.onSpeaker(this); }
+                    if (b >= Net.COMMAND && b <= Net.COMMAND + 2) listener.onCommand(b - Net.COMMAND);
                 }
             } catch (IOException ignored) {
             } finally { close(); }
@@ -192,6 +209,17 @@ final class HostLink {
             } finally { close(); }
         }
 
-        void close() { Net.close(socket); if (peer == this) peer = null; }
+        /** Tells a fifth phone that there is no room. */
+        private void refuse(DataInputStream in) throws IOException {
+            socket.setSoTimeout(1500);
+            boolean knows = false;
+            try { while (!knows) knows = in.readByte() == Net.EXACT; } catch (IOException ignored) { }
+            OutputStream out = socket.getOutputStream();
+            out.write(knows ? Net.FULL : Net.BYE);
+            out.flush();
+            Net.sleep(300);
+        }
+
+        void close() { Net.close(socket); if (peers.remove(this)) listener.onLeft(this); }
     }
 }

@@ -29,7 +29,7 @@ public final class StereoService extends Service {
     private long shownPos = -10000, shownAt;
     private float appliedVolume = -1;
     private float[] appliedEq;
-    private int ticks;
+    private int ticks, ticks2;
     private PowerManager.WakeLock wake;
     private WifiManager.WifiLock wifi;
     private WifiManager.MulticastLock multicast;
@@ -37,12 +37,13 @@ public final class StereoService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
-            if (client != null && client.ended) { startError = "The host phone disconnected."; stopSelf(); return; }
+            if (client != null && client.ended) { startError = client.full ? "Four phones are already connected to that host." : "The host phone disconnected."; stopSelf(); return; }
             if (player != null) {
                 player.tick();
                 if (player.asleep) { exit(); return; }
                 if (player.playing && ++ticks % 25 == 0) savePlace();
             }
+            if (ticks2++ % 8 == 0) checkSpeaker();
             if (client != null && client.eq != appliedEq) { appliedEq = client.eq; out.renderer.eq.set(appliedEq); }
             pollVolume();
             updateSession();
@@ -64,21 +65,29 @@ public final class StereoService extends Service {
         String role = intent.getStringExtra(ROLE);
         if ("host".equals(role)) {
             hostLink = new HostLink(Build.MODEL, new HostLink.Listener() {
-                @Override public void onJoined() { HostPlayer p = player; if (p != null) p.rejoin(); }
-                @Override public void onVolume(float v) { handler.post(() -> peerVolumeChanged(v)); }
-                @Override public void onReady() { handler.post(() -> tellPeer(true)); }
-                @Override public void onEqReady() { handler.post(() -> applyEq()); }
+                @Override public void onJoined(HostLink.Peer p) {
+                    HostPlayer h = player;
+                    if (h == null) return;
+                    welcome(p.phone);
+                    h.rejoin();
+                }
+                @Override public void onVolume(HostLink.Peer p, float v) { handler.post(() -> peerVolumeChanged(p.phone, v)); }
+                @Override public void onReady(HostLink.Peer p) { handler.post(() -> tellPeer(p, true)); }
+                @Override public void onEqReady(HostLink.Peer p) { handler.post(() -> applyEq()); }
+                @Override public void onSpeaker(HostLink.Peer p) { handler.post(() -> { if (player != null) { recall(p.phone); player.sendSettings(); } }); }
+                @Override public void onLeft(HostLink.Peer p) { handler.post(() -> { if (player != null) player.sendSettings(); }); }
                 @Override public void onCommand(int c) { handler.post(() -> control(c == 0 ? "toggle" : c == 1 ? "next" : "previous")); }
             });
             player = new HostPlayer(this, hostLink);
             SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
-            player.delay = sp.getInt("delay", 0);
-            player.swapped = sp.getBoolean("swapped", false);
+            player.me.channel = sp.getInt("side_host", sp.getBoolean("swapped", false) ? Phone.RIGHT : Phone.LEFT);
+            player.me.speaker = speakerName();
+            player.matchLoudness = sp.getBoolean("matchLoudness", true);
             player.queue.setShuffle(sp.getBoolean("shuffle", false));
             player.queue.repeat = sp.getInt("repeat", PlayQueue.OFF);
             player.sameVolume = sp.getBoolean("sameVolume", true);
             volume = new VolumeControl(device(), true);
-            player.hostVolume = player.peerVolume = volume.current();
+            player.me.volume = volume.current();
             try { hostLink.start(); }
             catch (java.io.IOException e) {
                 startError = "Couldn't start the host. Close other copies of the app and try again.";
@@ -92,14 +101,16 @@ public final class StereoService extends Service {
             startSession();
         } else {
             String a = intent.getStringExtra(ADDRESS);
-            client = new ClientLink(Build.MODEL, a == null ? "" : a);
+            client = new ClientLink(Build.MODEL.replace("|", " ") + "|" + phoneId(), a == null ? "" : a);
+            client.setSpeaker(speakerName());
             volume = new VolumeControl(device(), false);
             ClientLink c = client;
             out = new AudioOut(new AudioOut.Source() {
                 @Override public Stream stream() { return c.clock.ready() ? c.stream : null; }
                 @Override public long clockOffsetNs() { return c.clock.offsetNs(); }
                 @Override public int channel() { return c.channel; }
-                @Override public int delayMs() { return c.delayMs; }
+                @Override public double delayMs() { return c.delayMs; }
+                @Override public float gain() { return c.gain; }
             });
             client.start();
         }
@@ -140,28 +151,81 @@ public final class StereoService extends Service {
         if (changed < 0) return;
         if (client != null) { client.volume = appliedVolume = changed; client.reportVolume(changed); }
         else if (player != null) {
-            player.hostVolume = changed;
-            if (player.sameVolume) { player.peerVolume = changed; player.sendSettings(); }
+            player.me.volume = changed;
+            if (player.sameVolume) changeAll(changed);
         }
     }
 
-    /** Host only: volume of this phone, and of the other one too when they are kept the same. */
-    void changeHostVolume(float v) {
-        player.hostVolume = v;
-        volume.set(v);
-        if (player.sameVolume) { player.peerVolume = v; player.sendSettings(); }
+    private String phoneId() {
+        SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
+        String id = sp.getString("phoneId", "");
+        if (id.isEmpty()) { id = Long.toHexString(new java.security.SecureRandom().nextLong()); sp.edit().putString("phoneId", id).apply(); }
+        return id;
     }
-    void changePeerVolume(float v) { player.peerVolume = v; player.sendSettings(); }
 
-    /** The other phone's own buttons were used. It already has this volume, so nothing is sent back. */
-    private void peerVolumeChanged(float v) {
+    /** Gives a phone that has just joined its side, volume and delay. */
+    private void welcome(Phone x) {
+        int left = 0, right = 0;
+        for (Phone o : player.phones()) if (o != x) { if (o.channel == Phone.LEFT) left++; else if (o.channel == Phone.RIGHT) right++; }
+        x.channel = getSharedPreferences("settings", MODE_PRIVATE).getInt("side_" + x.id, left <= right ? Phone.LEFT : Phone.RIGHT);
+        x.volume = player.me.volume;
+        recall(x);
+    }
+    void setSide(Phone x, int side) {
+        x.channel = side;
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("side_" + x.id, side).apply();
+        player.sendSettings();
+    }
+
+    private String tuneKey(Phone x) { return "tune_" + player.me.speaker + "|" + x.id + "|" + x.speaker; }
+    /** Uses the delay and loudness measured earlier for this pair of speakers, if any. */
+    private void recall(Phone x) {
+        if (x == player.me) return;
+        SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
+        String[] v = sp.getString(tuneKey(x), "").split(",");
+        x.synced = false;
+        x.remembered = v.length == 2;
+        try {
+            x.offset = x.remembered ? Double.parseDouble(v[0]) : -sp.getInt("delay", 0); // "delay" is from versions for two phones
+            x.loud = x.remembered ? Double.parseDouble(v[1]) : 0;
+        } catch (NumberFormatException e) { x.offset = x.loud = 0; }
+    }
+    void saveTuning() {
+        SharedPreferences.Editor e = getSharedPreferences("settings", MODE_PRIVATE).edit();
+        for (Phone x : player.phones()) if (x != player.me) e.putString(tuneKey(x), x.offset + "," + x.loud);
+        e.apply();
+        player.sendSettings();
+    }
+    /** Notices when this phone moves to another speaker. */
+    private void checkSpeaker() {
+        String now = speakerName();
+        if (client != null) { client.setSpeaker(now); return; }
+        if (player == null || now.equals(player.me.speaker)) return;
+        player.me.speaker = now;
+        for (Phone x : player.phones()) recall(x);
+        player.sendSettings();
+    }
+
+    private void changeAll(float v) { for (Phone x : player.phones()) x.volume = v; player.sendSettings(); }
+    /** Host only: volume of one phone, or of all when they are kept the same. */
+    void changeVolume(Phone x, float v) {
+        x.volume = v;
+        if (x == player.me || player.sameVolume) volume.set(v);
+        if (player.sameVolume) changeAll(v); else player.sendSettings();
+    }
+
+    /** That phone's own buttons were used. It already has this volume, so nothing is sent back to it. */
+    private void peerVolumeChanged(Phone from, float v) {
         if (player == null || instance != this) return;
-        player.peerVolume = v;
-        if (player.sameVolume) { player.hostVolume = v; volume.set(v); }
+        from.volume = v;
+        if (!player.sameVolume) return;
+        for (Phone x : player.phones()) x.volume = v;
+        volume.set(v);
+        player.sendSettings(from);
     }
     void setSameVolume(boolean same) {
         player.sameVolume = same;
-        if (same) player.peerVolume = player.hostVolume;
+        if (same) for (Phone x : player.phones()) x.volume = player.me.volume;
         saveSettings();
     }
 
@@ -185,8 +249,8 @@ public final class StereoService extends Service {
     void requestFocus() { getSystemService(AudioManager.class).requestAudioFocus(focus); }
 
     void saveSettings() {
-        getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("delay", player.delay).putBoolean("swapped", player.swapped)
-                .putBoolean("sameVolume", player.sameVolume)
+        getSharedPreferences("settings", MODE_PRIVATE).edit()
+                .putBoolean("sameVolume", player.sameVolume).putBoolean("matchLoudness", player.matchLoudness)
                 .putBoolean("shuffle", player.queue.shuffle()).putInt("repeat", player.queue.repeat).apply();
         player.sendSettings();
     }
@@ -197,7 +261,7 @@ public final class StereoService extends Service {
         Saved s = new Saved(this);
         float[] g = s.eqOn() ? s.eq() : new float[Equalizer.SIZE];
         out.renderer.eq.set(g);
-        hostLink.sendEq(g);
+        for (HostLink.Peer p : hostLink.peers()) hostLink.sendEq(p, g);
     }
 
     void refreshWidget() { Widget.update(this, shownSong, sessionArt, shownPlaying); }
@@ -231,20 +295,21 @@ public final class StereoService extends Service {
         }
     }
 
-    /** Shows the current song on the second phone too. */
-    private void tellPeer(boolean song) {
+    /** Shows the current song on the other phones too. */
+    private void tellPeers(boolean song) { if (hostLink != null) for (HostLink.Peer p : hostLink.peers()) tellPeer(p, song); }
+    private void tellPeer(HostLink.Peer p, boolean song) {
         if (hostLink == null) return;
         if (song && shownSong != null) {
-            hostLink.sendSong(shownSong.title, shownSong.artist);
-            sendArt();
+            hostLink.sendSong(p, shownSong.title, shownSong.artist);
+            sendArt(p);
         }
-        hostLink.sendState(shownPlaying);
+        hostLink.sendState(p, shownPlaying);
     }
-    private void sendArt() {
+    private void sendArt(HostLink.Peer to) {
         if (sessionArt == null) return;
         java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
         sessionArt.compress(Bitmap.CompressFormat.JPEG, 82, o);
-        hostLink.sendArt(o.toByteArray());
+        hostLink.sendArt(to, o.toByteArray());
     }
 
     /** Name of the Bluetooth speaker this phone is using, or empty. */
@@ -294,14 +359,14 @@ public final class StereoService extends Service {
             if (song != null) Art.load(this, song, 512, b -> {
                 if (session == null || shownSong != song || b == null) return;
                 sessionArt = b;
-                sendArt();
+                for (HostLink.Peer p : hostLink.peers()) sendArt(p);
                 setMetadata(song);
                 showNotification();
                 Widget.update(this, shownSong, sessionArt, shownPlaying);
             });
             setMetadata(song);
         }
-        tellPeer(changed);
+        tellPeers(changed);
         showNotification();
         Widget.update(this, song, sessionArt, playing);
     }

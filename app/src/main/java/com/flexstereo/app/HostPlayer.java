@@ -8,6 +8,7 @@ import java.util.*;
 /** Decodes songs on the host and feeds the same audio to both phones. */
 final class HostPlayer implements AudioOut.Source {
     static final int CLICKS = 1, SIDES = 2, LISTEN = 3;
+    static final double QUIETEST = 12;
     private static final long FADE_NS = 20_000_000_000L;
     private final Context context;
     private final HostLink link;
@@ -20,11 +21,9 @@ final class HostPlayer implements AudioOut.Source {
     volatile String error = "";
     /** Use only while holding this player's lock. */
     final PlayQueue<Song> queue = new PlayQueue<>();
-    volatile boolean swapped;
-    volatile float hostVolume, peerVolume;
-    volatile boolean sameVolume = true;
-    /** Positive delays this phone's speaker, negative delays the other one. */
-    volatile int delay;
+    /** This phone; the others belong to their links. */
+    final Phone me = new Phone("host", android.os.Build.MODEL);
+    volatile boolean sameVolume = true, matchLoudness = true;
     /** When to stop for the night, in System.nanoTime, or 0. */
     volatile long sleepAt;
     volatile boolean sleepAfterSong, asleep;
@@ -33,10 +32,36 @@ final class HostPlayer implements AudioOut.Source {
 
     @Override public Stream stream() { return stream; }
     @Override public long clockOffsetNs() { return 0; }
-    @Override public int channel() { return swapped ? 1 : 0; }
-    @Override public int delayMs() { return Math.max(0, delay); }
+    @Override public int channel() { return me.channel; }
+    @Override public double delayMs() { return delayOf(me); }
+    @Override public float gain() { return gainOf(me); }
 
-    void sendSettings() { link.sendSettings(swapped ? 0 : 1, peerVolume, Math.max(0, -delay)); }
+    /** This phone first, then the others in the order they joined. */
+    List<Phone> phones() {
+        List<Phone> out = new ArrayList<>();
+        out.add(me);
+        for (HostLink.Peer p : link.peers()) if (p.phone != null) out.add(p.phone);
+        return out;
+    }
+    /** Nobody can play early, so everyone waits for the slowest speaker. */
+    private double delayOf(Phone x) {
+        double first = x.offset;
+        for (Phone o : phones()) first = Math.min(first, o.offset);
+        return x.offset - first;
+    }
+    /** Louder speakers come down to the quietest one. */
+    private float gainOf(Phone x) {
+        if (!matchLoudness || test == LISTEN) return 1;
+        double least = x.loud;
+        for (Phone o : phones()) least = Math.min(least, o.loud);
+        return (float) Math.pow(10, Math.max(-QUIETEST, least - x.loud) / 20);
+    }
+
+    void sendSettings() { sendSettings(null); }
+    /** @param except a phone that already has the right settings, or null */
+    void sendSettings(Phone except) {
+        for (HostLink.Peer p : link.peers()) if (p.phone != null && p.phone != except) link.sendSettings(p, p.phone.channel, p.phone.volume, delayOf(p.phone), gainOf(p.phone));
+    }
 
     synchronized Song song() { return queue.current(); }
     synchronized int testMode() { return playing ? test : 0; }
@@ -97,7 +122,9 @@ final class HostPlayer implements AudioOut.Source {
     synchronized void rejoin() {
         sendSettings();
         if (!playing) return;
-        if (test != 0) playTest(test); else begin(positionMs());
+        if (test == LISTEN) pause(); // the measurement is no longer complete
+        else if (test != 0) playTest(test);
+        else begin(positionMs());
     }
 
     synchronized void playTest(int kind) {
@@ -108,18 +135,48 @@ final class HostPlayer implements AudioOut.Source {
         new Thread(() -> runTest(e, kind), "test").start();
     }
 
+    /** Plays chirps for measuring: each phone gets its own part. */
+    synchronized void playListen(boolean same, List<HostLink.Peer> peers) {
+        if (test == 0) resumeMs = positionMs();
+        halt();
+        test = LISTEN; playing = true;
+        sendSettings();
+        int e = epoch;
+        new Thread(() -> {
+            Stream s = open(e, SyncMeter.RATE, 0, "Listening to the speakers");
+            if (s == null) return;
+            int n = peers.size() + 1, size = 4096;
+            short[][] parts = new short[n][];
+            for (int i = 0; i < n; i++) parts[i] = SyncMeter.pattern(i, n, same);
+            int length = parts[0].length / 2;
+            for (long frame = 0; s.epoch == epoch; frame += size) {
+                while (s.epoch == epoch && frame - (System.nanoTime() - s.startNs) / 1e9 * s.rate > 4.0 * s.rate) Net.sleep(30);
+                for (int i = 0; i < n && s.epoch == epoch; i++) {
+                    short[] part = new short[size * 2];
+                    for (int k = 0; k < size; k++) {
+                        int at = (int) ((frame + k) % length) * 2;
+                        part[k * 2] = parts[i][at]; part[k * 2 + 1] = parts[i][at + 1];
+                    }
+                    if (i == 0) s.buffer.write(frame, part, size); else link.sendPcm(peers.get(i - 1), e, frame, part, size);
+                }
+            }
+        }, "listen").start();
+    }
+
     /** Called a few times a second. */
     synchronized void tick() {
         if (sleepAt != 0 && System.nanoTime() >= sleepAt) { if (playing) pause(); asleep = true; return; }
         Stream s = stream;
         if (!playing || s == null || endFrame < 0) return;
         double frame = (System.nanoTime() - s.startNs) * (double) s.rate / 1e9;
-        if (frame > endFrame + s.rate * (0.4 + Math.abs(delay) / 1000.0)) {
+        if (frame > endFrame + s.rate * (0.4 + longestDelay() / 1000.0)) {
             if (sleepAfterSong) { halt(); resumeMs = 0; queue.next(false); asleep = true; }
             else if (queue.next(true)) begin(0);
             else { halt(); resumeMs = 0; }
         }
     }
+
+    private double longestDelay() { double most = 0; for (Phone x : phones()) most = Math.max(most, delayOf(x)); return most; }
 
     synchronized void close() { halt(); }
 
@@ -173,11 +230,10 @@ final class HostPlayer implements AudioOut.Source {
 
     private void runTest(int e, int kind) {
         int rate = 44100;
-        Stream s = open(e, rate, 0, kind == CLICKS ? "Sync clicks" : kind == LISTEN ? "Listening to the speakers" : "Left / right check");
+        Stream s = open(e, rate, 0, kind == CLICKS ? "Sync clicks" : "Left / right check");
         if (s == null) return;
-        short[] loop = kind == LISTEN ? SyncMeter.pattern() : new short[rate * 2 * (kind == CLICKS ? 1 : 3)];
-        if (kind == LISTEN) { }
-        else if (kind == CLICKS) { tone(loop, 0, 0, 25, 1500); tone(loop, 1, 0, 25, 1500); }
+        short[] loop = new short[rate * 2 * (kind == CLICKS ? 1 : 3)];
+        if (kind == CLICKS) { tone(loop, 0, 0, 25, 1500); tone(loop, 1, 0, 25, 1500); }
         else { // one beep on the left, then two on the right
             tone(loop, 0, 0, 300, 500);
             tone(loop, 1, rate * 3 / 2, 180, 800);

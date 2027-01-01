@@ -37,7 +37,7 @@ final class HostPages {
         EqView[] bars = new EqView[1];
         SeekBar[] tones = new SeekBar[2];
         TextView[] names = {ui.bold(ui.text("", 16, Ui.WHITE)), ui.bold(ui.text("", 16, Ui.WHITE))};
-        Switch power = ui.toggle("Equalizer on both phones", on[0]);
+        Switch power = ui.toggle("Equalizer on all phones", on[0]);
         Runnable[] show = new Runnable[1];
         Runnable save = () -> { h.saved.saveEq(on[0], g); h.service.applyEq(); show[0].run(); };
         show[0] = () -> {
@@ -150,7 +150,7 @@ final class HostPages {
         Ui ui = h.ui;
         HostPlayer p = h.p;
         LinearLayout c = ui.column();
-        c.addView(ui.text("The music fades out, then both phones disconnect.", 15, Ui.DIM));
+        c.addView(ui.text("The music fades out, then all phones disconnect.", 15, Ui.DIM));
         int[] minutes = {15, 30, 45, 60, 90};
         for (int m : minutes) c.addView(ui.item(m + " minutes", v -> set(h, m, false)));
         c.addView(ui.item("When this song ends", v -> set(h, 0, true)));

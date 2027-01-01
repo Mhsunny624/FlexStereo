@@ -175,4 +175,32 @@ public class ScreensTest {
         String t = new com.google.zxing.qrcode.QRCodeReader().decode(new com.google.zxing.BinaryBitmap(new com.google.zxing.common.HybridBinarizer(new com.google.zxing.RGBLuminanceSource(big, big, page)))).getText();
         assertEquals("FLEXSTEREO1|192.168.0.12,10.0.0.4", t);
     }
+
+    private ClientLink join(String name, String id, String speaker) throws Exception {
+        ClientLink k = new ClientLink(name + "|" + id, "127.0.0.1");
+        k.setSpeaker(speaker);
+        k.start();
+        for (int i = 0; i < 40 && !k.connected(); i++) Thread.sleep(50);
+        Thread.sleep(300);
+        idle(600);
+        return k;
+    }
+    @Test public void fourPhones() throws Exception {
+        start("host");
+        HostScreen h = host();
+        h.use(songs());
+        ClientLink a = join("Galaxy A54", "a", "Bose Flex 2");
+        h.showSpeakers(); idle(500);
+        see("Both phones connected"); see("Add another phone (2 of 4)"); see("Swap left and right"); shot("speakers-2");
+        ClientLink b = join("Pixel 8", "b", "JBL Go"), c4 = join("Galaxy S21", "c", "");
+        see("4 phones connected"); shot("speakers-4");
+        assertEquals(List.of(0, 1, 0, 1), h.p.phones().stream().map(x -> x.channel).collect(java.util.stream.Collectors.toList()));
+        h.service.setSide(h.p.phones().get(2), Phone.BOTH); tap("Set each speaker separately"); tap("Fine-tune the sync"); shot("speakers-4-apart");
+        h.p.phones().get(1).offset = -40.5; h.service.saveTuning(); Thread.sleep(300);
+        assertEquals(0, a.delayMs, 0); assertEquals(40.5, b.delayMs, 0.001); assertEquals(40.5, h.p.delayMs(), 0.001); assertEquals(Phone.BOTH, b.channel);
+        a.stop(); Thread.sleep(400); idle(600); see("3 phones connected");
+        a = join("Galaxy A54", "a", "Bose Flex 2");
+        assertEquals(-40.5, h.p.phones().get(3).offset, 0.001); // remembered
+        a.stop(); b.stop(); c4.stop();
+    }
 }

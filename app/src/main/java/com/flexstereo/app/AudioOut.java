@@ -10,7 +10,9 @@ final class AudioOut {
         /** Host clock minus this phone's clock. */
         long clockOffsetNs();
         int channel();
-        int delayMs();
+        double delayMs();
+        /** 0 to 1. */
+        float gain();
     }
 
     private static final int CHUNK = 1024;
@@ -42,7 +44,7 @@ final class AudioOut {
         long written = 0, opened = 0;
         AudioTimestamp ts = new AudioTimestamp();
         short[] out = new short[CHUNK * 2];
-        int delay = source.delayMs();
+        double delay = source.delayMs();
         while (running) {
             try {
                 Stream s = source.stream();
@@ -65,7 +67,7 @@ final class AudioOut {
                     java.util.Arrays.fill(out, (short) 0);
                     renderer.reset();
                 } else {
-                    renderer.render(s, heard + source.clockOffsetNs() - source.delayMs() * 1e6, out, CHUNK, source.channel(), 1f);
+                    renderer.render(s, heard + source.clockOffsetNs() - source.delayMs() * 1e6, out, CHUNK, source.channel(), source.gain());
                 }
                 int n = track.write(out, 0, out.length);
                 if (n < 0) { track.release(); track = null; Net.sleep(200); }
