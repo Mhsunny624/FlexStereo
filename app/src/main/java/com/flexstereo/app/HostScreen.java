@@ -20,7 +20,7 @@ final class HostScreen {
     private static final String[] SORTS = {"Title", "Artist", "Recently added", "Longest first"};
     private static final int MAX_HISTORY = 8;
 
-    private static final int PLAYLIST = 4, LOVED = 5;
+    private static final int PLAYLIST = 4, LOVED = 5, SMART = 6;
     private static final Object NEW_PLAYLIST = new Object();
 
     /** An album, artist, folder or playlist: kind is its place in TABS, or LOVED. */
@@ -92,6 +92,8 @@ final class HostScreen {
     private Dialog sheet;
     private Button clicks, sides, autoButton;
     private Blob autoBlob;
+    /** Colour of the player's controls. */
+    private int tint = Ui.GLOW;
     private Wavy autoBar;
     private LinearLayout autoLevels;
     private List<Phone> levelsOf;
@@ -532,7 +534,7 @@ final class HostScreen {
         lyricsView.setVisibility(on ? View.VISIBLE : View.GONE);
         art.setVisibility(on ? View.INVISIBLE : View.VISIBLE);
         lyricsButton.setContentDescription(on ? "Hide lyrics" : "Show lyrics");
-        lyricsButton.setColorFilter(on ? Ui.GLOW : Ui.LIGHT);
+        lyricsButton.setColorFilter(on ? tint : Ui.LIGHT);
         if (on) loadLyrics();
     }
     private void loadLyrics() {
@@ -604,7 +606,9 @@ final class HostScreen {
         if (lyrics == null || !lyrics.timed || lyricsOf != shown) return;
         int i = lyrics.at(p.positionMs() + 150);
         if (i == lyricsAt) return;
-        View old = lyricsLines.getChildAt(lyricsAt), now = lyricsLines.getChildAt(i);
+        TextView old = (TextView) lyricsLines.getChildAt(lyricsAt), now = (TextView) lyricsLines.getChildAt(i);
+        if (old != null) old.setTextColor(Ui.LIGHT);
+        if (now != null) now.setTextColor(tint);
         if (old != null) old.animate().alpha(0.55f).setDuration(200).start();
         if (now != null) {
             now.animate().alpha(1).setDuration(200).start();
@@ -660,7 +664,7 @@ final class HostScreen {
         Waveform.load(a, s, b -> { if (shown == s) w.setBars(b); });
         ArtView small = miniArt, big = art;
         Backdrop back = backdrop;
-        Art.load(a, s, 160, b -> { if (shown == s) small.setArt(b); });
+        Art.load(a, s, 160, b -> { if (shown == s) { small.setArt(b); setTint(b); } });
         Art.load(a, s, 900, b -> { if (shown == s) { bigCover = b; if (!sliding) big.setArt(b); back.setArt(b); } });
         if (lyricsOpen) loadLyrics();
         if (page == HOME) root.postDelayed(this::showHome, 400); // after it has joined the recently played songs
@@ -669,7 +673,7 @@ final class HostScreen {
     private void paintHeart() {
         boolean on = shown != null && saved.isFavourite(shown.id);
         heart.setImageResource(on ? R.drawable.ic_heart_on : R.drawable.ic_heart);
-        heart.setColorFilter(on ? Ui.GLOW : Ui.LIGHT);
+        heart.setColorFilter(on ? tint : Ui.LIGHT);
         heart.setContentDescription(on ? "Remove from favourites" : "Add to favourites");
     }
 
@@ -680,7 +684,7 @@ final class HostScreen {
         int test = p.testMode();
         boolean playing = p.playing && test == 0;
         Ui.playing(miniPlay, playing, 0);
-        Ui.playing(playButton, playing, Ui.GLOW);
+        Ui.playing(playButton, playing, tint);
         if (s != null && !wave.dragging) {
             long dur = Math.max(1, s.durationMs), pos = Math.min(p.positionMs(), dur);
             if (test == 0) { wave.setProgress(pos / (float) dur); Ui.put(elapsed, Ui.time(pos)); }
@@ -702,8 +706,8 @@ final class HostScreen {
         String label = rep == PlayQueue.OFF ? "Repeat off" : rep == PlayQueue.ALL ? "Repeat all" : "Repeat one";
         if (!label.contentEquals(repeat.getContentDescription())) {
             repeat.setImageResource(rep == PlayQueue.ONE ? R.drawable.ic_repeat_one : R.drawable.ic_repeat);
-            paint(repeat, rep != PlayQueue.OFF, label);
         }
+        paint(repeat, rep != PlayQueue.OFF, label);
         Status now = status();
         Ui.put(strip, now.title);
         Ui.put(stripDetail, now.detail);
@@ -733,17 +737,38 @@ final class HostScreen {
         boolean speaker = !p.me.speaker.isEmpty();
         s.good = !s.alone && speaker;
         s.title = s.alone ? "Waiting for the second phone" : !speaker ? "No Bluetooth speaker yet" : all.size() == 2 ? "Both phones connected" : all.size() + " phones connected";
+        for (Phone x : all) {
+            if (!x.lost && !x.low()) continue;
+            s.good = false;
+            s.title = x.lost ? x.had + " disconnected" : x.name + "'s battery is low";
+            s.detail = x.lost ? "Connect it to " + x.name + " again" : "About " + x.battery + "% left. Plug it in";
+            return s;
+        }
         StringJoiner j = new StringJoiner(", ");
         for (Phone x : all) j.add(label(x) + " " + sideName(x.channel));
         s.detail = s.alone ? "Open FlexStereo on it and tap Join" : !speaker ? "Connect one to this phone" : j.toString();
         return s;
     }
 
-    private static void paint(ImageButton b, boolean on, String label) {
-        if (label.contentEquals(b.getContentDescription())) return;
+    private void paint(ImageButton b, boolean on, String label) {
+        Integer color = on ? tint : Ui.LIGHT;
+        if (label.contentEquals(b.getContentDescription()) && color.equals(b.getTag())) return;
         b.setContentDescription(label);
-        b.setColorFilter(on ? Ui.GLOW : Ui.LIGHT);
+        b.setTag(color);
+        b.setColorFilter(color);
     }
+    /** Takes the player's colour from the cover, when it has one. */
+    private void setTint(Bitmap cover) {
+        int c = prefs.getBoolean("coverColours", true) ? Tint.of(cover) : 0;
+        tint = c == 0 ? Ui.GLOW : c;
+        wave.setTint(tint);
+        lyricsButton.setColorFilter(lyricsOpen ? tint : Ui.LIGHT);
+        TextView line = (TextView) (lyrics != null && lyrics.timed ? lyricsLines.getChildAt(lyricsAt) : null);
+        if (line != null) line.setTextColor(tint);
+        paintHeart();
+        refresh();
+    }
+    void tintAgain() { Song s = shown; if (s != null) Art.load(a, s, 160, b -> { if (shown == s) setTint(b); }); }
 
     // ---- Home ----
 
@@ -949,6 +974,7 @@ final class HostScreen {
     private static boolean has(String s, String q) { return s.toLowerCase(Locale.ROOT).contains(q); }
 
     private List<Group> groups(int kind) {
+        if (kind == SMART) return smart();
         if (kind == PLAYLIST) {
             List<Group> out = new ArrayList<>();
             for (Map.Entry<String, List<Long>> e : saved.playlists().entrySet()) {
@@ -969,6 +995,24 @@ final class HostScreen {
         return out;
     }
 
+    /** Playlists that fill themselves. */
+    private List<Group> smart() {
+        Map<Long, Integer> count = new HashMap<>();
+        Map<Long, Long> last = new HashMap<>();
+        for (Song s : library) { count.put(s.id, saved.plays(s.id)); last.put(s.id, saved.lastHeard(s.id)); }
+        Group most = new Group(SMART, "most", "Most played", ""), newest = new Group(SMART, "new", "Recently added", ""), old = new Group(SMART, "old", "Not played lately", "");
+        List<Song> l = new ArrayList<>(library);
+        l.sort((x, y) -> Integer.compare(count.get(y.id), count.get(x.id)));
+        for (Song s : l) if (count.get(s.id) > 0 && most.songs.size() < 50) most.songs.add(s);
+        l = new ArrayList<>(library);
+        l.sort((x, y) -> Long.compare(y.added, x.added));
+        newest.songs.addAll(l.subList(0, Math.min(50, l.size())));
+        long month = System.currentTimeMillis() - 30 * 86_400_000L;
+        l.sort((x, y) -> { int c = Long.compare(last.get(x.id), last.get(y.id)); return c != 0 ? c : Long.compare(x.added, y.added); });
+        for (Song s : l) if (last.get(s.id) < month && s.added * 1000 < month && old.songs.size() < 100) old.songs.add(s);
+        return Arrays.asList(most, newest, old);
+    }
+
     private void showRows() {
         rows.clear();
         boolean searching = page == SEARCH, history = searching && query.isEmpty();
@@ -981,7 +1025,7 @@ final class HostScreen {
             rows.addAll(hits);
         } else if (open != null) rows.addAll(open.songs);
         else if (tab == 0) { List<Song> all = new ArrayList<>(library); sortSongs(all); rows.addAll(all); }
-        else { rows.addAll(groups(tab)); if (tab == PLAYLIST) rows.add(0, NEW_PLAYLIST); }
+        else { rows.addAll(groups(tab)); if (tab == PLAYLIST) { rows.addAll(0, smart()); rows.add(0, NEW_PLAYLIST); } }
         showHead();
         boolean albums = page == LIBRARY && open == null && tab == 1;
         Ui.show(home, page == HOME);
@@ -1005,6 +1049,7 @@ final class HostScreen {
         }
         Ui.put(empty, history ? "Type to search. Your recent searches will show here." : searching ? "Nothing found for \"" + query + "\"."
                 : !loaded ? "No access to your music yet. Allow \"Music and audio\" for FlexStereo in Android settings."
+                : open != null && open.kind == SMART ? "Nothing here yet. This list fills itself as you listen."
                 : open != null ? "This playlist is empty. Tap the three dots beside a song to add it." : "No songs found. Copy some music to this phone, then pull down to refresh.");
         Ui.show(empty, page != HOME && rows.isEmpty());
         tabs.post(() -> { View t = tabBar.getChildAt(tab); if (t != null) tabs.smoothScrollTo(t.getLeft() - ui.dp(60), 0); });

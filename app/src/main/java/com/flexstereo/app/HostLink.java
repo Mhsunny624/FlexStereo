@@ -18,6 +18,7 @@ final class HostLink {
         default void onReady(Peer p) { }
         default void onEqReady(Peer p) { }
         default void onSpeaker(Peer p) { }
+        default void onBattery(Peer p) { }
         default void onLeft(Peer p) { }
         /** 0 play or pause, 1 next, 2 previous. */
         default void onCommand(int c) { }
@@ -188,13 +189,18 @@ final class HostLink {
                 listener.onJoined(this);
                 new Thread(this::writeLoop, "peer-out").start();
                 while (running) {
-                    int b = in.readByte();
+                    int b = in.readUnsignedByte();
                     if (b > 0 && b <= 101) listener.onVolume(this, (b - 1) / 100f);
                     if (b == Net.MODERN) { modern = true; listener.onReady(this); }
                     if (b == Net.WITH_EQ) { withEq = true; listener.onEqReady(this); }
                     if (b == Net.EXACT) { exact = true; send(this, Net.EXACT_HOST, d -> { }); listener.onSpeaker(this); }
                     if (b == Net.KNOWS_EXIT) knowsExit = true;
                     if (b == Net.SPEAKER) { phone.speaker = in.readUTF(); listener.onSpeaker(this); }
+                    if (b >= Net.BATTERY && b < Net.BATTERY + 42) {
+                        phone.charging = b - Net.BATTERY > 20;
+                        phone.battery = (b - Net.BATTERY) % 21 * 5;
+                        listener.onBattery(this);
+                    }
                     if (b >= Net.COMMAND && b <= Net.COMMAND + 2) listener.onCommand(b - Net.COMMAND);
                 }
             } catch (IOException ignored) {

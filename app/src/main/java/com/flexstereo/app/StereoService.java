@@ -42,9 +42,11 @@ public final class StereoService extends Service {
             if (player != null) {
                 player.tick();
                 if (player.asleep) { exit(); return; }
+                countPlay();
                 if (player.playing && ++ticks % 25 == 0) savePlace();
             }
             if (ticks2++ % 8 == 0) checkSpeaker();
+            if (client != null && ticks2 % 50 == 1) checkBattery();
             if (client != null && client.eq != appliedEq) { appliedEq = client.eq; out.renderer.eq.set(appliedEq); }
             pollVolume();
             updateSession();
@@ -70,13 +72,15 @@ public final class StereoService extends Service {
                     HostPlayer h = player;
                     if (h == null) return;
                     welcome(p.phone);
+                    handler.post(() -> unwarn(p.phone, 2));
                     h.rejoin();
                 }
                 @Override public void onVolume(HostLink.Peer p, float v) { handler.post(() -> peerVolumeChanged(p.phone, v)); }
                 @Override public void onReady(HostLink.Peer p) { handler.post(() -> tellPeer(p, true)); }
                 @Override public void onEqReady(HostLink.Peer p) { handler.post(() -> applyEq()); }
-                @Override public void onSpeaker(HostLink.Peer p) { handler.post(() -> { if (player != null) { recall(p.phone); player.sendSettings(); } }); }
-                @Override public void onLeft(HostLink.Peer p) { handler.post(() -> { if (player != null) player.sendSettings(); }); }
+                @Override public void onSpeaker(HostLink.Peer p) { handler.post(() -> { if (player != null) { recall(p.phone); player.sendSettings(); speakerChanged(p.phone); } }); }
+                @Override public void onBattery(HostLink.Peer p) { handler.post(() -> batteryChanged(p.phone)); }
+                @Override public void onLeft(HostLink.Peer p) { handler.post(() -> { if (player != null) { player.sendSettings(); phoneLeft(p.phone); } }); }
                 @Override public void onCommand(int c) { handler.post(() -> control(c == 0 ? "toggle" : c == 1 ? "next" : "previous")); }
             });
             player = new HostPlayer(this, hostLink);
@@ -84,6 +88,8 @@ public final class StereoService extends Service {
             player.me.channel = sp.getInt("side_host", sp.getBoolean("swapped", false) ? Phone.RIGHT : Phone.LEFT);
             player.me.speaker = speakerName();
             player.matchLoudness = sp.getBoolean("matchLoudness", true);
+            player.crossfade = sp.getInt("crossfade", 0);
+            player.evenVolume = sp.getBoolean("evenVolume", true);
             player.queue.setShuffle(sp.getBoolean("shuffle", false));
             player.queue.repeat = sp.getInt("repeat", PlayQueue.OFF);
             player.sameVolume = sp.getBoolean("sameVolume", true);
@@ -122,6 +128,64 @@ public final class StereoService extends Service {
         registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         instance = this;
         return START_NOT_STICKY;
+    }
+
+    // ---- Warnings about the other phones ----
+
+    private void checkBattery() {
+        Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (i == null) return;
+        int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        if (level >= 0 && scale > 0) client.setBattery(level * 100 / scale, i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0);
+    }
+    private final java.util.Set<String> lowBattery = new java.util.HashSet<>();
+    private void batteryChanged(Phone x) {
+        if (x.low()) { if (lowBattery.add(x.id)) warn(x, 0, x.name + "'s battery is low", "It has about " + x.battery + "% left. Plug it in to keep both sides playing."); }
+        else if (x.charging || x.battery > 20) { if (lowBattery.remove(x.id)) unwarn(x, 0); }
+    }
+    private void speakerChanged(Phone x) {
+        if (!x.speaker.isEmpty()) { x.had = x.speaker; if (x.lost) { x.lost = false; unwarn(x, 1); } return; }
+        if (x.had.isEmpty() || x.lost) return;
+        handler.postDelayed(() -> { // speakers sometimes drop out for a moment
+            if (!x.speaker.isEmpty() || x.lost || player == null || !player.phones().contains(x)) return;
+            x.lost = true;
+            warn(x, 1, x.had + " disconnected", "Connect it to " + x.name + " again in Bluetooth settings.");
+        }, 4000);
+    }
+    private void phoneLeft(Phone x) {
+        lowBattery.remove(x.id);
+        unwarn(x, 0); unwarn(x, 1);
+        handler.postDelayed(() -> {
+            if (player == null) return;
+            for (Phone o : player.phones()) if (o.id.equals(x.id)) return; // it came back
+            warn(x, 2, x.name + " disconnected", (x.had.isEmpty() ? "Its speaker" : x.had) + " has stopped playing. Open FlexStereo on that phone to join again.");
+        }, 6000);
+    }
+    private void warn(Phone x, int kind, String title, String text) {
+        NotificationManager m = getSystemService(NotificationManager.class);
+        NotificationChannel c = new NotificationChannel("warnings", "Warnings about other phones", NotificationManager.IMPORTANCE_HIGH);
+        c.setSound(null, null); // it would be heard through the speakers
+        c.enableVibration(true);
+        m.createNotificationChannel(c);
+        m.notify(x.id, 10 + kind, new Notification.Builder(this, "warnings").setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setTimeoutAfter(30 * 60_000)
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build());
+    }
+    private void unwarn(Phone x, int kind) { getSystemService(NotificationManager.class).cancel(x.id, 10 + kind); }
+
+    private Song counting;
+    private long countedAt;
+    private boolean counted;
+    /** A song counts as played after half a minute, or half of a short one. */
+    private void countPlay() {
+        Song s = player.song();
+        if (s == null || !player.playing || player.testMode() != 0) return;
+        long at = player.positionMs();
+        if (s != counting || at < 3000 && countedAt > 20000) { counting = s; counted = false; }
+        countedAt = at;
+        if (counted || at < Math.min(30000, s.durationMs / 2)) return;
+        counted = true;
+        new Saved(this).heard(s.id);
     }
 
     private VolumeControl.Device device() {

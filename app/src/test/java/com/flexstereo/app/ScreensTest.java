@@ -1,6 +1,7 @@
 package com.flexstereo.app;
 
 import static org.junit.Assert.*;
+import android.app.*;
 import android.content.*;
 import android.graphics.*;
 import android.net.Uri;
@@ -127,7 +128,7 @@ public class ScreensTest {
         see("Road trip"); tap("Songs"); h.saved.savePlaylists(new LinkedHashMap<>(Map.of("Road trip", new ArrayList<>(List.of(1L, 3L, 4L)))));
         tap("Playlists"); see("Road trip"); shot(tag + "-playlists");
         ListView list = (ListView) find(top(), v -> v instanceof ListView);
-        list.performItemClick(list.getChildAt(2), 2, 2); idle(500); see("Shuffle"); shot(tag + "-playlist"); tap("Back");
+        tap("Recently added"); see("Shuffle"); tap("Back"); list.performItemClick(list.getChildAt(5), 5, 5); idle(500); see("Shuffle"); shot(tag + "-playlist"); tap("Back");
         tap("Albums"); shot(tag + "-albums");
         tap("Open player"); idle(600); see("Show lyrics"); shot(tag + "-player");
         tap("Next"); idle(600); see("Copper Rain"); tap("Previous"); idle(600); see("Blue Harbour");
@@ -200,6 +201,38 @@ public class ScreensTest {
         host().service.hostLink.stop();
         for (int i = 0; i < 40 && !a.ended; i++) Thread.sleep(50);
         assertTrue(a.ended); assertFalse(a.exit);
+    }
+
+    private static String title(Notification n) { return String.valueOf(n.extras.getCharSequence("android.title")); }
+    @Test public void warnsAboutTheOtherPhone() throws Exception {
+        start("host");
+        HostScreen h = host();
+        ClientLink a = new ClientLink("Galaxy A54|a", "127.0.0.1");
+        a.setSpeaker("Bose Flex 2"); a.setBattery(11, false);
+        a.start();
+        for (int i = 0; i < 40 && !a.connected(); i++) Thread.sleep(50);
+        Thread.sleep(1500); idle(600);
+        Phone x = h.p.phones().get(1);
+        assertEquals(10, x.battery); assertTrue(x.low()); see("Galaxy A54's battery is low");
+        ShadowNotificationManager m = Shadows.shadowOf(c.get().getSystemService(NotificationManager.class));
+        assertEquals("Galaxy A54's battery is low", title(m.getNotification("a", 10)));
+        a.setBattery(50, true); Thread.sleep(1300); idle(600);
+        see("No Bluetooth speaker yet"); assertNull(m.getNotification("a", 10));
+        a.setSpeaker(""); Thread.sleep(300); idle(5000);
+        assertEquals("Bose Flex 2 disconnected", title(m.getNotification("a", 11))); see("Connect it to Galaxy A54 again"); shot("warning");
+        a.setSpeaker("Bose Flex 2"); Thread.sleep(300); idle(600); assertNull(m.getNotification("a", 11));
+        a.stop(); Thread.sleep(400); idle(7000);
+        assertEquals("Galaxy A54 disconnected", title(m.getNotification("a", 12)));
+    }
+    @Test public void coverColour() {
+        for (int c : new int[]{0xFF102080, 0xFFB01020, 0xFF20A040, 0xFF602090}) {
+            Bitmap b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888); b.eraseColor(c);
+            float[] was = new float[3], is = new float[3]; int t = Tint.of(b);
+            Color.colorToHSV(c, was); Color.colorToHSV(t, is);
+            assertEquals(was[0], is[0], 6); assertTrue(Color.luminance(t) >= 0.38f);
+        }
+        Bitmap grey = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888); grey.eraseColor(0xFF707070);
+        assertEquals(0, Tint.of(grey)); assertEquals(0, Tint.of(null));
     }
 
     @Test public void carriesOnFromLastTime() throws Exception {

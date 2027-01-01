@@ -65,6 +65,12 @@ final class PlayQueue<T> {
         index = 0;
         return !auto || repeat == ALL;
     }
+    /** What next(true) would lead to, or null when playback should stop. */
+    T after() {
+        if (items.isEmpty()) return null;
+        if (repeat == ONE) return current();
+        return index + 1 < items.size() ? items.get(index + 1) : repeat == ALL ? items.get(0) : null;
+    }
     void previous() { if (!items.isEmpty()) index = Math.floorMod(index - 1, items.size()); }
 
     /** Returns true if the queue was empty, so this is now the current song. */

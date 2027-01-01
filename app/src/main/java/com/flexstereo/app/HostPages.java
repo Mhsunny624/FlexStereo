@@ -133,6 +133,9 @@ final class HostPages {
             match.setOnCheckedChangeListener((v, yes) -> { prefs.edit().putInt("accent", yes ? Ui.WALLPAPER : 0).apply(); h.close(); h.a.recreate(); });
             c.addView(match, ui.wide(56, 12));
         }
+        Switch covers = ui.toggle("Player colours from the album cover", prefs.getBoolean("coverColours", true));
+        covers.setOnCheckedChangeListener((v, yes) -> { prefs.edit().putBoolean("coverColours", yes).apply(); h.tintAgain(); });
+        c.addView(covers, ui.wide(56, 10));
         c.addView(ui.bold(ui.text("Starting", 18, Ui.WHITE)), ui.wide(-2, 20));
         Switch auto = ui.toggle("Connect when I open the app", prefs.getBoolean("auto", true));
         auto.setOnCheckedChangeListener((v, yes) -> prefs.edit().putBoolean("auto", yes).apply());
@@ -143,6 +146,28 @@ final class HostPages {
         c.addView(online, ui.wide(56, 8));
         c.addView(ui.text("Sends the song's title and artist to lrclib.net when its file has no lyrics.", 13, Ui.DIM), ui.wide(-2, 4));
         c.addView(ui.bold(ui.text("Sound", 18, Ui.WHITE)), ui.wide(-2, 20));
+        c.addView(ui.text("Between songs", 15, Ui.WHITE), ui.wide(-2, 4));
+        LinearLayout gaps = ui.line();
+        int[] seconds = {0, 3, 6, 10};
+        List<TextView> chips = new ArrayList<>();
+        for (int n : seconds) {
+            TextView t = ui.chip(n == 0 ? "No gap" : "Blend " + n + " s", h.p.crossfade == n);
+            t.setOnClickListener(v -> {
+                prefs.edit().putInt("crossfade", n).apply();
+                h.p.crossfade = n;
+                h.p.renew();
+                for (int i = 0; i < seconds.length; i++) ui.paintChip(chips.get(i), seconds[i] == n);
+            });
+            chips.add(t);
+            gaps.addView(t);
+        }
+        HorizontalScrollView g = new HorizontalScrollView(h.a);
+        g.setHorizontalScrollBarEnabled(false);
+        g.addView(gaps);
+        c.addView(g, ui.wide(-2, 4));
+        Switch even = ui.toggle("Play all songs equally loud", h.p.evenVolume);
+        even.setOnCheckedChangeListener((v, yes) -> { prefs.edit().putBoolean("evenVolume", yes).apply(); h.p.evenVolume = yes; h.p.renew(); });
+        c.addView(even, ui.wide(56, 12));
         c.addView(ui.link("Equalizer", "Bands, bass, treble and presets", v -> equalizer(h)), ui.wide(-2, 8));
         c.addView(ui.link("Speakers", "Volume, left and right, and sync", v -> h.showSpeakers()), ui.wide(-2, 8));
         c.addView(ui.bold(ui.text("About", 18, Ui.WHITE)), ui.wide(-2, 20));

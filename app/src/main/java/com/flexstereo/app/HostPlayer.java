@@ -15,7 +15,13 @@ final class HostPlayer implements AudioOut.Source {
     private volatile Stream stream;
     private volatile int epoch;
     private volatile long endFrame = -1;
-    private long baseMs, resumeMs;
+    private long resumeMs;
+    /** The song being heard, and the one that already follows it in the stream, if any. */
+    private Part heard = new Part(null, 0, 0);
+    private volatile Part upcoming;
+    /** Seconds that songs overlap, and whether all songs are made equally loud. */
+    volatile int crossfade;
+    volatile boolean evenVolume = true;
     private int lastRate = 44100, test;
     volatile boolean playing;
     volatile String error = "";
@@ -69,7 +75,7 @@ final class HostPlayer implements AudioOut.Source {
     synchronized long positionMs() {
         Stream s = stream;
         if (!playing || s == null) return resumeMs;
-        return baseMs + Math.max(0, (System.nanoTime() - s.startNs) / 1_000_000);
+        return heard.baseMs + (long) Math.max(0, (System.nanoTime() - s.startNs) / 1e6 - heard.start * 1000.0 / s.rate);
     }
 
     synchronized void play(List<Song> list, int start) {
@@ -103,6 +109,9 @@ final class HostPlayer implements AudioOut.Source {
         if (playing && test == 0) begin(ms); else resumeMs = ms;
     }
 
+    /** Starts again from the same moment, after a change in how songs are played. */
+    synchronized void renew() { if (playing && test == 0) begin(positionMs()); }
+
     synchronized void toggle() {
         if (playing) pause();
         else if (song() != null) begin(resumeMs);
@@ -115,7 +124,7 @@ final class HostPlayer implements AudioOut.Source {
 
     private void halt() {
         epoch++;
-        playing = false; test = 0; stream = null; endFrame = -1;
+        playing = false; test = 0; stream = null; endFrame = -1; upcoming = null;
         link.sendStop();
     }
 
@@ -167,8 +176,18 @@ final class HostPlayer implements AudioOut.Source {
     synchronized void tick() {
         if (sleepAt != 0 && System.nanoTime() >= sleepAt) { if (playing) pause(); asleep = true; return; }
         Stream s = stream;
-        if (!playing || s == null || endFrame < 0) return;
+        if (!playing || s == null || test != 0) return;
         double frame = (System.nanoTime() - s.startNs) * (double) s.rate / 1e9;
+        Part next = upcoming;
+        if (next != null) {
+            if (sleepAfterSong || !next.song.equals(queue.after())) { begin(positionMs()); return; } // the plan has changed since it was read
+            if (frame < next.start + longestDelay() * s.rate / 1000) return;
+            queue.next(true);
+            heard = next;
+            upcoming = null;
+            return;
+        }
+        if (endFrame < 0) return;
         if (frame > endFrame + s.rate * (0.4 + longestDelay() / 1000.0)) {
             if (sleepAfterSong) { halt(); resumeMs = 0; queue.next(false); asleep = true; }
             else if (queue.next(true)) begin(0);
@@ -192,7 +211,7 @@ final class HostPlayer implements AudioOut.Source {
         if (e != epoch) return null;
         long lead = rate == lastRate ? 800_000_000L : 2_000_000_000L;
         lastRate = rate;
-        baseMs = fromMs;
+        heard = new Part(song(), 0, fromMs);
         Stream s = new Stream(e, rate, System.nanoTime() + lead, title);
         stream = s;
         link.sendStart(s);
@@ -250,59 +269,147 @@ final class HostPlayer implements AudioOut.Source {
         }
     }
 
+    /** Plays from this song on, each next song following in the same stream without a break. */
     private void decode(int e, Song song, long fromMs) {
-        MediaExtractor ex = new MediaExtractor();
-        MediaCodec codec = null;
+        Stream s = null;
+        Reader r = null;
+        Tail tail = null; // the end of the last song, still to be mixed into this one
+        boolean first = true;
+        Song now = song;
         try {
-            ex.setDataSource(context, song.uri, null);
-            MediaFormat format = selectAudio(ex);
-            if (format == null) throw new java.io.IOException("no audio");
-            if (fromMs > 0) ex.seekTo(fromMs * 1000, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
-            codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
-            codec.configure(format, null, null, 0);
-            codec.start();
-            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            MediaFormat of = null;
-            Stream s = null;
-            boolean inputDone = false;
             while (e == epoch) {
-                if (!inputDone) {
-                    int i = codec.dequeueInputBuffer(5000);
-                    if (i >= 0) {
-                        int n = ex.readSampleData(codec.getInputBuffer(i), 0);
-                        if (n < 0) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true; }
-                        else { codec.queueInputBuffer(i, 0, n, ex.getSampleTime(), 0); ex.advance(); }
-                    }
+                r = source.open(now, fromMs);
+                short[] pcm = r.next();
+                if (pcm == null) throw new java.io.IOException("empty");
+                int rate = r.rate();
+                float gain = evenVolume ? source.gain(now) : 1;
+                if (first) {
+                    s = open(e, Math.max(44100, rate), r.timeMs(), now.title);
+                    if (s == null) return;
+                } else synchronized (this) {
+                    if (e != epoch) return;
+                    upcoming = new Part(now, s.buffer.end(), 0);
                 }
-                int o = codec.dequeueOutputBuffer(info, 5000);
-                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) of = codec.getOutputFormat();
-                if (o < 0) continue;
-                if (of == null) of = codec.getOutputFormat();
-                short[] pcm = info.size > 0 ? stereo(codec.getOutputBuffer(o), info, of) : null;
-                long time = info.presentationTimeUs / 1000;
-                boolean end = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
-                codec.releaseOutputBuffer(o, false);
-                if (pcm != null) {
-                    if (s == null) {
-                        s = open(e, of.getInteger(MediaFormat.KEY_SAMPLE_RATE), Math.max(0, time), song.title);
-                        if (s == null) return;
-                    }
-                    if (!feed(s, pcm, pcm.length / 2)) return;
+                Resampler change = rate == s.rate ? null : new Resampler(rate, s.rate);
+                int hold = (int) (Math.min(crossfade, r.lengthMs() / 2000.0) * s.rate);
+                Held held = new Held();
+                while (pcm != null && e == epoch) {
+                    if (change != null) pcm = change.run(pcm);
+                    if (!pass(s, held, hold, level(pcm, gain), tail)) return;
+                    try { pcm = r.next(); }
+                    catch (java.io.IOException x) { if (first) throw x; pcm = null; } // damaged near the start of the next one, say
                 }
-                if (end) {
-                    if (s == null) throw new java.io.IOException("empty");
-                    synchronized (this) { if (e == epoch) endFrame = s.buffer.end(); }
-                    return;
-                }
+                if (e != epoch) return;
+                if (change != null && !pass(s, held, hold, level(change.end(), gain), tail)) return;
+                r.close();
+                r = null;
+                // The song after this can only be chosen once this one is being heard.
+                while (e == epoch && upcoming != null) Net.sleep(50);
+                Song next;
+                synchronized (this) { next = e != epoch || sleepAfterSong ? null : queue.after(); }
+                if (next == null || !ready(next)) { finish(e, s, held); return; }
+                double seconds = together(now, next) ? 0 : Math.min(crossfade, next.durationMs / 2000.0);
+                tail = held.end(s, (int) (seconds * s.rate));
+                if (tail == null) return;
+                first = false;
+                now = next;
+                fromMs = 0;
             }
         } catch (Exception x) {
             synchronized (this) {
-                if (e == epoch) { halt(); error = "Can't play \"" + song.title + "\""; }
+                if (e != epoch) return;
+                if (first) { halt(); error = "Can't play \"" + now.title + "\""; }
+                else { upcoming = null; endFrame = s.buffer.end(); } // tried again, and reported, when its turn comes
             }
-        } finally {
-            if (codec != null) codec.release();
-            ex.release();
+        } finally { if (r != null) r.close(); }
+    }
+    /** Songs of one album, in its own order, are often meant to run on. Files without an album get their folder's name from Android. */
+    private boolean together(Song a, Song b) {
+        return a.equals(b) || !queue.shuffle() && a.album.equals(b.album) && !a.album.equals("Unknown album") && !a.folder.endsWith("/" + a.album);
+    }
+    /** Checks that a song can be opened before anything is promised. */
+    private boolean ready(Song next) {
+        try (Reader r = source.open(next, 0)) { return r.next() != null; } catch (Exception e) { return false; }
+    }
+    private void finish(int e, Stream s, Held held) {
+        if (held.end(s, 0) == null) return;
+        synchronized (this) { if (e == epoch) endFrame = s.buffer.end(); }
+    }
+    private boolean pass(Stream s, Held held, int hold, short[] pcm, Tail tail) {
+        if (pcm.length == 0) return true;
+        if (tail != null) tail.mix(pcm);
+        if (hold == 0) return feed(s, pcm, pcm.length / 2);
+        return held.add(s, pcm, hold);
+    }
+    private static short[] level(short[] pcm, float gain) {
+        if (gain != 1) for (int i = 0; i < pcm.length; i++) pcm[i] = clip16(pcm[i] * gain);
+        return pcm;
+    }
+    static short clip16(float v) { return (short) Math.max(-32768, Math.min(32767, Math.round(v))); }
+
+    /** The last seconds read, kept back because they may be mixed with the next song. */
+    private final class Held {
+        private final ArrayDeque<short[]> parts = new ArrayDeque<>();
+        private int frames;
+        boolean add(Stream s, short[] pcm, int most) {
+            parts.add(pcm);
+            frames += pcm.length / 2;
+            while (frames - parts.peek().length / 2 >= most) {
+                short[] p = parts.poll();
+                frames -= p.length / 2;
+                if (!feed(s, p, p.length / 2)) return false;
+            }
+            return true;
         }
+        /** Sends all but the last frames, which are returned. Null if playback has moved on. */
+        Tail end(Stream s, int keep) {
+            short[] all = new short[frames * 2];
+            int at = 0;
+            for (short[] p : parts) { System.arraycopy(p, 0, all, at, p.length); at += p.length; }
+            int cut = Math.max(0, frames - keep);
+            if (cut > 0 && !feed(s, Arrays.copyOf(all, cut * 2), cut)) return null;
+            return new Tail(Arrays.copyOfRange(all, cut * 2, all.length));
+        }
+    }
+    /** The end of a song, getting quieter while the next one gets louder. */
+    static final class Tail {
+        private final short[] pcm;
+        private int at;
+        Tail(short[] pcm) { this.pcm = pcm; }
+        void mix(short[] into) {
+            for (int i = 0; i + 1 < into.length && at < pcm.length; i += 2, at += 2) {
+                double t = Math.PI / 2 * at / pcm.length;
+                float out = (float) Math.cos(t), in = (float) Math.sin(t);
+                into[i] = clip16(into[i] * in + pcm[at] * out);
+                into[i + 1] = clip16(into[i + 1] * in + pcm[at + 1] * out);
+            }
+        }
+    }
+
+    /** A song being read, as stereo sound. */
+    interface Reader extends AutoCloseable {
+        /** @return null at the end */
+        short[] next() throws java.io.IOException;
+        /** Known once something has been read, like the time of the latest piece. */
+        int rate();
+        long timeMs();
+        long lengthMs();
+        @Override void close();
+    }
+    interface Source {
+        Reader open(Song s, long fromMs) throws java.io.IOException;
+        float gain(Song s);
+    }
+    /** Where songs come from. */
+    Source source = new Source() {
+        @Override public Reader open(Song s, long fromMs) throws java.io.IOException { return new SongReader(context, s, fromMs); }
+        @Override public float gain(Song s) { return Loudness.gain(context, s); }
+    };
+
+    /** A song's place in the stream. */
+    private static final class Part {
+        final Song song; final long start, baseMs;
+        Part(Song song, long start, long baseMs) { this.song = song; this.start = start; this.baseMs = baseMs; }
     }
 
     static MediaFormat selectAudio(MediaExtractor ex) {

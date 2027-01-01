@@ -14,5 +14,12 @@ final class Phone {
     volatile double loud;
     /** Whether the offset was measured in this session, or remembered from an earlier one. */
     volatile boolean synced, remembered;
+    /** Charge in percent, or -1 before the phone has said. */
+    volatile int battery = -1;
+    volatile boolean charging;
+    /** The last speaker it used, and whether that one has gone. */
+    volatile String had = "";
+    volatile boolean lost;
+    boolean low() { return battery >= 0 && battery <= 15 && !charging; }
     Phone(String id, String name) { this.id = id; this.name = name; }
 }

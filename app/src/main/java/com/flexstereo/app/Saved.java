@@ -7,7 +7,7 @@ import java.util.*;
 final class Saved {
     private static final int RECENT = 20;
     private final SharedPreferences prefs;
-    Saved(Context c) { prefs = c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
+    Saved(Context c) { prefs = c.getSharedPreferences("settings", Context.MODE_PRIVATE); plays = c.getSharedPreferences("plays", Context.MODE_PRIVATE); }
 
     private List<Long> read(String key) {
         List<Long> out = new ArrayList<>();
@@ -86,6 +86,15 @@ final class Saved {
         for (int i = 0; i < Math.min(p.length, g.length); i++) if (!p[i].isEmpty()) g[i] = Float.parseFloat(p[i]);
         return g;
     }
+
+    // How often songs were listened to, and when last
+    private final SharedPreferences plays;
+    /** Counts a song that has really been listened to. */
+    void heard(long id) { plays.edit().putString(Long.toString(id), plays(id) + 1 + "," + System.currentTimeMillis()).apply(); }
+    private String[] play(long id) { return plays.getString(Long.toString(id), "0,0").split(","); }
+    int plays(long id) { return Integer.parseInt(play(id)[0]); }
+    /** In ms since 1970, or 0 for never. */
+    long lastHeard(long id) { return Long.parseLong(play(id)[1]); }
 
     void played(long id) {
         List<Long> l = recent();

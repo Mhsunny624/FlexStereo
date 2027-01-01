@@ -48,6 +48,8 @@ final class ClientLink {
         DataOutputStream o = commands;
         if (o != null && exactHost) new Thread(() -> { try { synchronized (o) { o.writeByte(Net.SPEAKER); o.writeUTF(speaker); } } catch (IOException ignored) { } }).start();
     }
+    private volatile int battery = -1;
+    void setBattery(int percent, boolean charging) { battery = Net.BATTERY + Math.max(0, Math.min(20, Math.round(percent / 5f))) + (charging ? 21 : 0); }
     void reportVolume(float v) { report.set(Math.round(v * 100)); }
 
     /** 0 play or pause, 1 next, 2 previous. */
@@ -135,10 +137,11 @@ final class ClientLink {
         byte[] b = new byte[16];
         try { u.setSoTimeout(300); } catch (SocketException e) { return; }
         long beat = 0;
+        int told = -1;
         while (running && !s.isClosed()) {
             try {
                 long now = System.nanoTime();
-                if (now - beat > 1_000_000_000L) { write(out, 0); beat = now; }
+                if (now - beat > 1_000_000_000L) { write(out, 0); beat = now; int b2 = battery; if (b2 != told) { write(out, b2); told = b2; } }
                 int v = report.getAndSet(-1);
                 if (v >= 0) write(out, v + 1);
             } catch (IOException e) { return; }
