@@ -1715,7 +1715,7 @@ final class HostScreen {
         if (autoSync.busy) autoBar.set(autoSync.progress);
         Ui.put(autoButton, autoSync.busy ? "Listening…" : "Sync automatically");
         autoButton.setEnabled(!autoSync.busy);
-        Ui.show(touchButton, !autoSync.busy && !fresh && autoSync.canTouchUp());
+        Ui.show(touchButton, !autoSync.busy && saved && autoSync.canTouchUp());
         autoButton.setAlpha(autoSync.busy ? 0.5f : 1);
         Ui.put(detail, MainActivity.sync(service));
         Ui.put(clicks, test == HostPlayer.CLICKS ? "Stop clicks" : "Sync clicks");
