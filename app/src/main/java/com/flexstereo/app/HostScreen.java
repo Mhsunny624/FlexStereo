@@ -1242,14 +1242,15 @@ final class HostScreen {
             v = l;
         } else h = (Holder) v.getTag();
         h.row = row;
-        boolean song = row instanceof Song;
+        boolean song = row instanceof Song, current = false;
         Ui.show(h.more, song); Ui.show(h.time, song);
         Ui.show(h.art, !(row instanceof String)); Ui.show(h.b, !(row instanceof String));
         Song pic = null;
         if (song) {
             Song s = pic = (Song) row;
             h.a.setText(s.title); h.b.setText(s.artist); h.time.setText(Ui.time(s.durationMs));
-            h.a.setTextColor(shown != null && s.id == shown.id ? Ui.ACCENT : Ui.WHITE);
+            current = shown != null && s.id == shown.id;
+            h.a.setTextColor(current ? Ui.ACCENT : Ui.WHITE);
         } else if (row instanceof Group) {
             Group g = (Group) row;
             pic = g.songs.isEmpty() ? null : g.songs.get(0);
@@ -1258,9 +1259,16 @@ final class HostScreen {
             h.a.setTextColor(Ui.WHITE);
         } else if (row == NEW_PLAYLIST) { h.a.setText("New playlist"); h.b.setText("Make a list of your own"); h.a.setTextColor(Ui.ACCENT); }
         else { h.a.setText((String) row); h.a.setTextColor(Ui.WHITE); }
+        standOut(h.a, current);
         h.art.setArt(null);
         if (pic != null) Art.load(a, pic, 160, b -> { if (h.row == row) h.art.setArt(b); });
         return v;
+    }
+
+    /** The song being played has a larger, bolder title. */
+    private void standOut(TextView t, boolean current) {
+        t.setTextSize(current ? 20 : 16);
+        t.setTypeface(current ? ui.semibold : ui.regular);
     }
 
     private final class Rows extends BaseAdapter {
@@ -1342,7 +1350,9 @@ final class HostScreen {
                 Song s = items.get(i);
                 boolean current = i == p.queue.index();
                 LinearLayout words = ui.column();
-                words.addView(ui.oneLine(s.title, 16, current ? Ui.ACCENT : Ui.WHITE));
+                TextView name = ui.oneLine(s.title, 16, current ? Ui.ACCENT : Ui.WHITE);
+                standOut(name, current);
+                words.addView(name);
                 words.addView(ui.oneLine(s.artist, 13, Ui.DIM));
                 LinearLayout row = ui.line();
                 row.setMinimumHeight(ui.dp(56));
