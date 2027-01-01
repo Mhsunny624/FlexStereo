@@ -21,7 +21,7 @@ final class Backdrop extends View {
     }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
-        shade.setShader(new LinearGradient(0, 0, 0, h, new int[]{0x59081211, 0x9E081211, Ui.BG}, new float[]{0, 0.55f, 0.92f}, Shader.TileMode.CLAMP));
+        shade.setShader(new LinearGradient(0, 0, 0, h, new int[]{0x59081211, 0x9E081211, Ui.INK}, new float[]{0, 0.55f, 0.92f}, Shader.TileMode.CLAMP));
         int side = Math.max(w, h) * 11 / 10; // a square, cropped to fill
         target.set((w - side) / 2, (h - side) / 2 - h / 14, (w + side) / 2, (h + side) / 2 - h / 14);
     }

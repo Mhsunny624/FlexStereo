@@ -4,6 +4,7 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.*;
 import android.text.*;
@@ -15,21 +16,25 @@ import java.util.*;
 /** The host's single window: library underneath, full player sliding over it, and pop-up sheets. */
 final class HostScreen {
     private static final int HOME = 0, LIBRARY = 1, SEARCH = 2;
-    private static final String[] TABS = {"Songs", "Albums", "Artists", "Folders"};
+    private static final String[] TABS = {"Songs", "Albums", "Artists", "Folders", "Playlists"};
     private static final String[] SORTS = {"Title", "Artist", "Recently added", "Longest first"};
     private static final int MAX_HISTORY = 8;
 
-    /** An album, artist or folder. */
+    private static final int PLAYLIST = 4, LOVED = 5;
+    private static final Object NEW_PLAYLIST = new Object();
+
+    /** An album, artist, folder or playlist: kind is its place in TABS, or LOVED. */
     private static final class Group {
-        final String name, detail; final List<Song> songs = new ArrayList<>();
-        Group(String n, String d) { name = n; detail = d; }
+        final int kind; final String key, name, detail; final List<Song> songs = new ArrayList<>();
+        Group(int kind, String key, String n, String d) { this.kind = kind; this.key = key; name = n; detail = d; }
     }
 
     final StereoService service;
-    private final Activity a;
-    private final HostPlayer p;
-    private final SharedPreferences prefs;
-    private Ui ui;
+    final MainActivity a;
+    final HostPlayer p;
+    final SharedPreferences prefs;
+    Ui ui;
+    final AutoSync autoSync;
     private List<Song> library = new ArrayList<>();
     private boolean loaded;
     // What the library shows
@@ -57,26 +62,60 @@ final class HostScreen {
     private WaveView wave;
     private Backdrop backdrop;
     private Song shown;
-    private final Saved saved;
+    final Saved saved;
+    private FrameLayout artBox;
+    private ArtView sideArt;
+    private Bitmap loaded;
+    private boolean sliding;
+    private int sideWay;
+    private HorizontalScrollView tabs;
+    private PullView pull;
+    private View listHead;
+    private LinearLayout headInside;
+    private ArtView headArt;
+    private TextView headTitle, headDetail;
+    private ImageButton groupMore, lyricsButton;
+    private ScrollView lyricsView;
+    private LinearLayout lyricsLines;
+    private Lyrics lyrics;
+    private Song lyricsOf;
+    private int lyricsAt = -2;
+    private boolean lyricsOpen, updateShown;
+    private HostPages.Stand stand;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final android.database.ContentObserver watcher;
+    private final Runnable reload = this::loadSongs;
+    private int before = -1;
+    TextView updateRow;
+    Button updateButton;
     // Speakers page and other sheets
     private Dialog sheet;
     private SpeakerView leftSpeaker, rightSpeaker;
-    private Button clicks, sides;
+    private Button clicks, sides, autoButton;
     private View stateDot;
-    private TextView stateText, leftName, rightName, hostVolumeText, hostVolumeValue, peerVolumeText, peerVolumeValue, delayText, detail;
+    private ImageView code;
+    private LinearLayout codeCard;
+    private String codeFor = "";
+    private TextView autoText, stateText, leftName, rightName, hostVolumeText, hostVolumeValue, peerVolumeText, peerVolumeValue, delayText, detail;
     private SeekBar hostVolume, peerVolume, delayBar;
     private boolean speakers;
 
-    HostScreen(Activity a, StereoService s) {
+    HostScreen(MainActivity a, StereoService s) {
         this.a = a; service = s; p = s.player;
         saved = new Saved(a);
         prefs = a.getSharedPreferences("settings", Context.MODE_PRIVATE);
         tab = prefs.getInt("tab", 0);
         sort = prefs.getInt("sort", 0);
+        autoSync = s.autoSync;
+        watcher = new android.database.ContentObserver(main) {
+            @Override public void onChange(boolean self) { main.removeCallbacks(reload); main.postDelayed(reload, 1500); } // a download has finished, say
+        };
+        a.getContentResolver().registerContentObserver(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, watcher);
         loadSongs();
     }
 
-    void close() { if (sheet != null) sheet.dismiss(); }
+    void close() { if (sheet != null) sheet.dismiss(); if (stand != null) stand.dialog.dismiss(); }
+    void destroy() { close(); main.removeCallbacksAndMessages(null); a.getContentResolver().unregisterContentObserver(watcher); }
 
     // ---- Building ----
 
@@ -99,8 +138,11 @@ final class HostScreen {
         player = layer;
         root.addView(player);
         settle();
-        Ui.edge(a, root, top -> { pages.setPadding(0, top, 0, 0); controls.setPadding(0, top, 0, 0); });
+        sliding = false;
+        Ui.edge(a, root, playerOpen, top -> { pages.setPadding(0, top, 0, 0); controls.setPadding(0, top, 0, 0); });
         shown = null;
+        lyricsOf = null;
+        showLyrics(lyricsOpen);
         showRows();
         refresh();
     }
@@ -146,33 +188,37 @@ final class HostScreen {
 
         tabBar = ui.line();
         tabBar.setPadding(ui.dp(16), ui.dp(8), ui.dp(8), ui.dp(12));
+        tabs = new HorizontalScrollView(a);
+        tabs.setHorizontalScrollBarEnabled(false);
+        tabs.addView(tabBar);
         for (int i = 0; i < TABS.length; i++) {
             int n = i;
-            TextView t = ui.bold(ui.text(TABS[i], 15, Ui.WHITE));
-            t.setSingleLine();
-            t.setGravity(Gravity.CENTER);
-            t.setPadding(ui.dp(4), 0, ui.dp(4), 0);
-            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, ui.dp(48), 1);
-            l.setMarginEnd(ui.dp(8));
-            tabBar.addView(ui.card(t, Ui.PANEL, 18, v -> { tab = n; prefs.edit().putInt("tab", n).apply(); showRows(); list.setSelection(0); }), l);
+            TextView t = ui.chip(TABS[i], false);
+            t.setOnClickListener(v -> { tab = n; prefs.edit().putInt("tab", n).apply(); showRows(); list.setSelection(0); });
+            tabBar.addView(t);
         }
-        pages.addView(tabBar);
+        pages.addView(tabs);
 
         groupTitle = ui.heading("", 22);
         groupTitle.setSingleLine();
         groupTitle.setEllipsize(TextUtils.TruncateAt.END);
         groupBar = ui.line(ui.icon(R.drawable.ic_back, "Back", 48, v -> back()));
-        groupBar.setPadding(ui.dp(4), ui.dp(12), ui.dp(8), ui.dp(8));
+        groupBar.setPadding(ui.dp(4), ui.dp(4), ui.dp(8), 0);
         groupBar.addView(groupTitle, new LinearLayout.LayoutParams(0, -2, 1));
-        groupBar.addView(ui.icon(R.drawable.ic_shuffle, "Shuffle these songs", 48, v -> { if (open != null) playMixed(open.songs); }));
-        groupBar.addView(ui.icon(R.drawable.ic_play, "Play these songs", 48, v -> { if (open != null) play(open.songs, 0); }));
+        groupMore = ui.icon(R.drawable.ic_more, "Playlist options", 48, this::playlistMenu);
+        groupBar.addView(groupMore);
         pages.addView(groupBar);
 
         list = new ListView(a);
         list.setDivider(null);
         list.setFastScrollEnabled(true);
+        list.addHeaderView(buildHead(), null, false);
         list.setAdapter(adapter);
-        list.setOnItemClickListener((l, v, i, id) -> tapRow(i));
+        list.setOnItemClickListener((l, v, i, id) -> { if (i >= 1) tapRow(i - 1); });
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(AbsListView v, int state) { }
+            @Override public void onScroll(AbsListView v, int first, int count, int all) { shrinkHead(first); }
+        });
         grid = new GridView(a);
         grid.setNumColumns(columns);
         grid.setColumnWidth(cover);
@@ -186,13 +232,15 @@ final class HostScreen {
         grid.setOnItemClickListener((l, v, i, id) -> tapRow(i));
         empty = ui.text("", 15, Ui.DIM);
         empty.setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(24));
-        FrameLayout body = new FrameLayout(a);
+        pull = new PullView(ui, () -> page == HOME ? home : grid.getVisibility() == View.VISIBLE ? grid : list, this::rescan);
+        FrameLayout body = pull;
         body.addView(empty); body.addView(list); body.addView(grid); body.addView(home);
+        pull.ready();
         pages.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
 
         miniArt = new ArtView(a, ui.dp(14));
         miniTitle = ui.bold(ui.oneLine("", 15, Ui.WHITE));
-        miniArtist = ui.oneLine("", 13, 0xFFC8DAD5);
+        miniArtist = ui.oneLine("", 13, Ui.DIM);
         miniTitle.setPadding(ui.dp(4), 0, 0, 0); miniArtist.setPadding(ui.dp(4), 0, 0, 0);
         LinearLayout words = ui.column();
         words.setPadding(ui.dp(8), 0, 0, 0);
@@ -228,17 +276,32 @@ final class HostScreen {
     }
 
     private LinearLayout buildPlayer(boolean wide) {
+        ui.fg = Ui.LIGHT;
         LinearLayout top = ui.line(ui.icon(R.drawable.ic_down, "Close player", 48, v -> openPlayer(false)));
         top.setPadding(ui.dp(10), 0, ui.dp(10), 0);
         album = ui.bold(ui.oneLine("", 14, 0xFFD5E3DF));
         album.setGravity(Gravity.CENTER);
         top.addView(album, new LinearLayout.LayoutParams(0, -2, 1));
+        lyricsButton = ui.icon(R.drawable.ic_lyrics, "Show lyrics", 48, v -> showLyrics(!lyricsOpen));
+        top.addView(lyricsButton);
         top.addView(ui.icon(R.drawable.ic_queue, "Play queue", 48, v -> showQueue()));
+        top.addView(ui.icon(R.drawable.ic_more, "More", 48, this::playerMenu));
 
         art = new ArtView(a, ui.dp(28));
         art.setPadding(ui.dp(26), ui.dp(8), ui.dp(26), ui.dp(8));
-        art.setContentDescription("Album art. Swipe sideways to change song, or down to close.");
-        art.setOnTouchListener(new ArtTouch());
+        sideArt = new ArtView(a, ui.dp(28));
+        sideArt.setPadding(ui.dp(26), ui.dp(8), ui.dp(26), ui.dp(8));
+        sideArt.setVisibility(View.GONE);
+        lyricsLines = ui.column();
+        lyricsView = new ScrollView(a);
+        lyricsView.setVerticalScrollBarEnabled(false);
+        lyricsView.setVerticalFadingEdgeEnabled(true);
+        lyricsView.setFadingEdgeLength(ui.dp(60));
+        lyricsView.addView(lyricsLines);
+        artBox = new FrameLayout(a);
+        artBox.addView(sideArt); artBox.addView(art); artBox.addView(lyricsView);
+        artBox.setContentDescription("Album art. Swipe sideways to change song, down to close, or tap for lyrics.");
+        artBox.setOnTouchListener(new ArtTouch());
 
         title = ui.heading("", wide ? 24 : 30);
         title.setSingleLine();
@@ -249,6 +312,10 @@ final class HostScreen {
         heart = ui.icon(R.drawable.ic_heart, "Add to favourites", 48, v -> {
             Song s = p.song();
             if (s == null) return;
+            Ui.tick(v);
+            heart.animate().cancel();
+            heart.setAlpha(0.3f);
+            heart.animate().alpha(1).setDuration(260).start();
             saved.toggleFavourite(s.id);
             paintHeart();
             if (page == HOME) showHome();
@@ -272,20 +339,20 @@ final class HostScreen {
             service.saveSettings();
             refresh();
         });
-        playButton = ui.playButton(Ui.ACCENT, v -> toggle());
-        LinearLayout controls = ui.line(shuffle, stretch(), ui.icon(R.drawable.ic_prev, "Previous", 60, v -> { service.requestFocus(); p.previous(); refresh(); }), stretch(),
-                playButton, stretch(), ui.icon(R.drawable.ic_next, "Next", 60, v -> { service.requestFocus(); p.next(); refresh(); }), stretch(), repeat);
+        playButton = ui.playButton(Ui.GLOW, v -> toggle());
+        LinearLayout controls = ui.line(shuffle, stretch(), ui.icon(R.drawable.ic_prev, "Previous", 60, v -> { Ui.tick(v); if (p.positionMs() < 4000) slide(-1); else { service.requestFocus(); p.previous(); refresh(); } }), stretch(),
+                playButton, stretch(), ui.icon(R.drawable.ic_next, "Next", 60, v -> { Ui.tick(v); slide(1); }), stretch(), repeat);
 
         SpeakerView.Level level = () -> playerOpen && !speakers ? service.out.renderer.level : 0;
         LinearLayout pair = ui.line();
         LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(ui.dp(26), ui.dp(36));
         gap.setMarginStart(ui.dp(8));
-        pair.addView(new SpeakerView(a, Ui.ACCENT, level), new LinearLayout.LayoutParams(ui.dp(26), ui.dp(36)));
+        pair.addView(new SpeakerView(a, Ui.GLOW, level), new LinearLayout.LayoutParams(ui.dp(26), ui.dp(36)));
         pair.addView(new SpeakerView(a, Ui.ORANGE, level), gap);
-        strip = ui.bold(ui.oneLine("", 15, Ui.WHITE));
+        strip = ui.bold(ui.oneLine("", 15, Ui.LIGHT));
         stripDetail = ui.oneLine("", 13, 0xFFC3D3CF);
         strip.setPadding(0, 0, 0, 0); stripDetail.setPadding(0, 0, 0, 0);
-        stripVolume = ui.bold(ui.text("", 16, Ui.WHITE));
+        stripVolume = ui.bold(ui.text("", 16, Ui.LIGHT));
         LinearLayout words = ui.column();
         words.setPadding(ui.dp(14), 0, ui.dp(8), 0);
         words.addView(strip); words.addView(stripDetail);
@@ -304,16 +371,17 @@ final class HostScreen {
         low.addView(controls, ui.wide(-2, wide ? 0 : 8));
         low.addView(speakersCard, ui.wide(wide ? 54 : 64, wide ? 8 : 22));
         lower = low;
+        ui.fg = Ui.WHITE;
 
         LinearLayout c = ui.column();
         c.addView(top);
         if (wide) {
             LinearLayout both = ui.line();
-            both.addView(art, new LinearLayout.LayoutParams(0, -1, 2));
+            both.addView(artBox, new LinearLayout.LayoutParams(0, -1, 2));
             both.addView(low, new LinearLayout.LayoutParams(0, -1, 3));
             c.addView(both, new LinearLayout.LayoutParams(-1, 0, 1));
         } else {
-            c.addView(art, new LinearLayout.LayoutParams(-1, 0, 1));
+            c.addView(artBox, new LinearLayout.LayoutParams(-1, 0, 1));
             c.addView(low);
         }
         return c;
@@ -323,7 +391,7 @@ final class HostScreen {
     // ---- Player ----
 
     private long duration() { Song s = p.song(); return s == null ? 0 : s.durationMs; }
-    private void toggle() { service.requestFocus(); p.toggle(); refresh(); }
+    private void toggle() { Ui.tick(root); service.requestFocus(); p.toggle(); refresh(); }
     private void play(List<Song> songs, int i) { service.requestFocus(); p.play(new ArrayList<>(songs), i); refresh(); }
     private void playMixed(List<Song> songs) {
         if (songs.isEmpty()) return;
@@ -369,46 +437,174 @@ final class HostScreen {
 
     /** Hides whichever layer is covered, so it can't be drawn, tapped or read out. */
     private void settle() {
+        Ui.bars(a.getWindow(), root, Ui.EDGE, playerOpen);
         Ui.show(player, playerOpen);
         behind.setVisibility(playerOpen ? View.INVISIBLE : View.VISIBLE);
     }
 
-    /** Sideways swipe changes song, downward swipe closes the player. */
+    /** Sideways swipe changes song, downward swipe closes the player, a tap shows the lyrics. */
     private final class ArtTouch implements View.OnTouchListener {
         private float x, y;
         private int axis;
         @Override public boolean onTouch(View v, MotionEvent e) {
             float dx = e.getRawX() - x, dy = e.getRawY() - y;
             switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN: x = e.getRawX(); y = e.getRawY(); axis = 0; return true;
+                case MotionEvent.ACTION_DOWN: x = e.getRawX(); y = e.getRawY(); axis = 0; return !sliding;
                 case MotionEvent.ACTION_MOVE:
                     if (axis == 0 && Math.max(Math.abs(dx), Math.abs(dy)) > ui.dp(12)) axis = Math.abs(dx) > Math.abs(dy) ? 1 : 2;
-                    if (axis == 1) { v.setTranslationX(dx); v.setAlpha(1 - Math.min(0.7f, Math.abs(dx) / v.getWidth())); }
+                    if (axis == 1) drag(dx);
                     if (axis == 2) { behind.setVisibility(View.VISIBLE); player.setTranslationY(Math.max(0, dy)); }
                     return true;
                 case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
                     boolean up = e.getActionMasked() == MotionEvent.ACTION_UP;
+                    if (axis == 0 && up) showLyrics(true);
                     if (axis == 1) {
-                        if (up && Math.abs(dx) > v.getWidth() / 4f) {
-                            service.requestFocus();
-                            if (dx < 0) p.next(); else { synchronized (p) { p.queue.previous(); p.jump(p.queue.index()); } }
-                            v.setTranslationX(dx < 0 ? v.getWidth() : -v.getWidth());
-                            refresh();
+                        if (up && Math.abs(dx) > v.getWidth() / 4f) { Ui.tick(v); slide(dx < 0 ? 1 : -1); }
+                        else {
+                            art.animate().translationX(0).setDuration(200).start();
+                            sideArt.animate().translationX(dx < 0 ? v.getWidth() : -v.getWidth()).setDuration(200).withEndAction(() -> { if (!sliding) sideArt.setVisibility(View.GONE); }).start();
                         }
-                        v.animate().translationX(0).alpha(1).setDuration(200).start();
                     }
                     if (axis == 2) {
-                        if (up && dy > ui.dp(110)) {
-                            playerOpen = false;
-                            View page = player;
-                            page.animate().translationY(root.getHeight()).setDuration(180)
-                                    .withEndAction(() -> { if (page == player) settle(); }).start();
-                        } else player.animate().translationY(0).setDuration(180).withEndAction(HostScreen.this::settle).start();
+                        if (up && dy > ui.dp(110)) openPlayer(false);
+                        else player.animate().translationY(0).setDuration(180).withEndAction(HostScreen.this::settle).start();
                     }
                     return true;
             }
             return false;
         }
+    }
+
+    /** Shows the neighbouring cover beside the current one. */
+    private void prepareSide(int way) {
+        if (sideWay == way && sideArt.getVisibility() == View.VISIBLE) return;
+        sideWay = way;
+        sideArt.animate().cancel();
+        sideArt.setVisibility(View.VISIBLE);
+        Song s;
+        synchronized (p) { s = p.queue.peek(way); }
+        sideArt.setArt(null);
+        ArtView side = sideArt;
+        if (s != null) Art.load(a, s, 900, b -> { if (sideWay == way) side.setArt(b); });
+    }
+    private void drag(float dx) {
+        int way = dx < 0 ? 1 : -1;
+        prepareSide(way);
+        art.setTranslationX(dx);
+        sideArt.setTranslationX(dx + way * artBox.getWidth());
+    }
+    /** Moves to the next (1) or previous (-1) song while its cover slides in. */
+    private void slide(int way) {
+        service.requestFocus();
+        int w = artBox.getWidth();
+        if (!sliding && !lyricsOpen && w > 0 && p.song() != null) {
+            boolean dragged = art.getTranslationX() != 0;
+            prepareSide(way);
+            if (!dragged) sideArt.setTranslationX(way * w);
+            sliding = true;
+            loaded = null;
+            ArtView from = art, to = sideArt;
+            from.animate().translationX(-way * w).setDuration(260).start();
+            to.animate().translationX(0).setDuration(260).withEndAction(() -> {
+                if (from != art) return;
+                sliding = false;
+                from.setArt(loaded);
+                from.setTranslationX(0);
+                to.setVisibility(View.GONE);
+                sideWay = 0;
+            }).start();
+        }
+        if (way > 0) p.next(); else { synchronized (p) { p.queue.previous(); p.jump(p.queue.index()); } }
+        refresh();
+    }
+
+    // ---- Lyrics ----
+
+    private void showLyrics(boolean on) {
+        lyricsOpen = on;
+        lyricsView.setVisibility(on ? View.VISIBLE : View.GONE);
+        art.setVisibility(on ? View.INVISIBLE : View.VISIBLE);
+        lyricsButton.setContentDescription(on ? "Hide lyrics" : "Show lyrics");
+        lyricsButton.setColorFilter(on ? Ui.GLOW : Ui.LIGHT);
+        if (on) loadLyrics();
+    }
+    private void loadLyrics() {
+        Song s = p.song();
+        if (s == null || s == lyricsOf) return;
+        lyricsOf = s;
+        lyrics = null;
+        lyricsLines.removeAllViews();
+        new Thread(() -> {
+            Lyrics found = null;
+            try (java.io.InputStream in = a.getContentResolver().openInputStream(s.uri)) { if (in != null) found = Lyrics.read(in); }
+            catch (java.io.IOException | RuntimeException ignored) { }
+            Lyrics l = found;
+            a.runOnUiThread(() -> { if (lyricsOf == s) fillLyrics(l); });
+        }).start();
+    }
+    private void fillLyrics(Lyrics l) {
+        lyrics = l;
+        lyricsAt = -2;
+        lyricsLines.removeAllViews();
+        lyricsView.scrollTo(0, 0);
+        int room = Math.max(ui.dp(40), artBox.getHeight() / 2 - ui.dp(30));
+        boolean timed = l != null && l.timed;
+        lyricsLines.setPadding(ui.dp(26), timed ? room : ui.dp(24), ui.dp(26), timed ? room : ui.dp(40));
+        if (l == null) {
+            lyricsLines.addView(ui.text("This song's file has no lyrics in it.\n\nTap the lyrics button to go back to the cover.", 17, Ui.LIGHT));
+            return;
+        }
+        for (Lyrics.Line line : l.lines) {
+            TextView t = ui.bold(ui.text(line.text.isEmpty() ? " " : line.text, timed ? 22 : 18, Ui.LIGHT));
+            t.setPadding(0, ui.dp(timed ? 8 : 3), 0, ui.dp(timed ? 8 : 3));
+            if (timed) { t.setAlpha(0.55f); t.setOnClickListener(v -> { p.seek(line.ms); refresh(); }); }
+            lyricsLines.addView(t);
+        }
+    }
+    private void followLyrics() {
+        if (lyrics == null || !lyrics.timed || lyricsOf != shown) return;
+        int i = lyrics.at(p.positionMs() + 150);
+        if (i == lyricsAt) return;
+        View old = lyricsLines.getChildAt(lyricsAt), now = lyricsLines.getChildAt(i);
+        if (old != null) old.animate().alpha(0.55f).setDuration(200).start();
+        if (now != null) {
+            now.animate().alpha(1).setDuration(200).start();
+            lyricsView.smoothScrollTo(0, now.getTop() + now.getHeight() / 2 - lyricsView.getHeight() / 2);
+        }
+        lyricsAt = i;
+    }
+
+    private void playerMenu(View anchor) {
+        Song s = p.song();
+        if (s == null) return;
+        PopupMenu m = new PopupMenu(a, anchor);
+        add(m, "Equalizer", () -> HostPages.equalizer(this));
+        add(m, "Sleep timer", () -> HostPages.sleep(this));
+        add(m, "Now playing view", this::showStand);
+        add(m, "Add to playlist", () -> choosePlaylist(s));
+        add(m, "Go to album", () -> { openPlayer(false); openGroup(1, s); });
+        add(m, "Go to artist", () -> { openPlayer(false); openGroup(2, s); });
+        m.show();
+    }
+    void showStand() {
+        close();
+        HostPages.Stand made = stand = new HostPages.Stand(this);
+        made.dialog.setOnDismissListener(x -> { if (stand == made) stand = null; });
+        made.dialog.show();
+    }
+    private static void add(PopupMenu m, String name, Runnable r) { m.getMenu().add(name).setOnMenuItemClickListener(x -> { r.run(); return true; }); }
+
+    // ---- Automatic sync ----
+
+    private void startAutoSync() {
+        if (!service.hostLink.connected()) { Toast.makeText(a, "Connect the second phone first", Toast.LENGTH_SHORT).show(); return; }
+        if (a.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) microphone(true);
+        else a.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 2);
+    }
+    void microphone(boolean allowed) {
+        if (allowed) { service.requestFocus(); autoSync.start(); }
+        else Toast.makeText(a, "FlexStereo needs the microphone to hear the speakers", Toast.LENGTH_LONG).show();
+        refresh();
     }
 
     private void showSong(Song s) {
@@ -418,7 +614,7 @@ final class HostScreen {
         wave.setBars(null);
         covers.notifyDataSetChanged();
         if (s == null) { if (playerOpen) openPlayer(false); return; }
-        Ui.put(title, s.title); Ui.put(artist, s.artist); Ui.put(album, s.album);
+        Ui.put(title, s.title); Ui.put(artist, s.artist);
         Ui.put(miniTitle, s.title); Ui.put(miniArtist, s.artist);
         paintHeart();
         WaveView w = wave;
@@ -426,14 +622,15 @@ final class HostScreen {
         ArtView small = miniArt, big = art;
         Backdrop back = backdrop;
         Art.load(a, s, 160, b -> { if (shown == s) small.setArt(b); });
-        Art.load(a, s, 900, b -> { if (shown == s) { big.setArt(b); back.setArt(b); } });
+        Art.load(a, s, 900, b -> { if (shown == s) { loaded = b; if (!sliding) big.setArt(b); back.setArt(b); } });
+        if (lyricsOpen) loadLyrics();
         if (page == HOME) root.postDelayed(this::showHome, 400); // after it has joined the recently played songs
     }
 
     private void paintHeart() {
         boolean on = shown != null && saved.isFavourite(shown.id);
         heart.setImageResource(on ? R.drawable.ic_heart_on : R.drawable.ic_heart);
-        heart.setColorFilter(on ? Ui.ACCENT : Ui.WHITE);
+        heart.setColorFilter(on ? Ui.GLOW : Ui.LIGHT);
         heart.setContentDescription(on ? "Remove from favourites" : "Add to favourites");
     }
 
@@ -444,12 +641,22 @@ final class HostScreen {
         int test = p.testMode();
         boolean playing = p.playing && test == 0;
         Ui.playing(miniPlay, playing, 0);
-        Ui.playing(playButton, playing, Ui.ACCENT);
+        Ui.playing(playButton, playing, Ui.GLOW);
         if (s != null && !wave.dragging) {
             long dur = Math.max(1, s.durationMs), pos = Math.min(p.positionMs(), dur);
             if (test == 0) { wave.setProgress(pos / (float) dur); Ui.put(elapsed, Ui.time(pos)); }
             Ui.put(total, Ui.time(s.durationMs));
         }
+        long left = p.sleepAt == 0 ? 0 : (p.sleepAt - System.nanoTime()) / 60_000_000_000L + 1;
+        if (s != null) Ui.put(album, p.sleepAfterSong ? "Stops after this song" : left > 0 ? "Stops in " + left + (left == 1 ? " minute" : " minutes") : s.album);
+        if (lyricsOpen) followLyrics();
+        if (stand != null) stand.refresh();
+        if (updateRow != null) {
+            Ui.put(updateRow, "Version 1.0." + Updater.installed(a) + (Updater.message.isEmpty() ? "" : ". " + Updater.message));
+            Ui.put(updateButton, Updater.available > 0 ? "Update to 1.0." + Updater.available : "Check for updates");
+            updateButton.setEnabled(!Updater.busy);
+        }
+        if (page == HOME && Updater.available > 0 && !updateShown) showHome();
         boolean mixed = p.queue.shuffle();
         int rep = p.queue.repeat;
         paint(shuffle, mixed, "Shuffle " + (mixed ? "on" : "off"));
@@ -488,7 +695,7 @@ final class HostScreen {
     private static void paint(ImageButton b, boolean on, String label) {
         if (label.contentEquals(b.getContentDescription())) return;
         b.setContentDescription(label);
-        b.setColorFilter(on ? Ui.ACCENT : Ui.WHITE);
+        b.setColorFilter(on ? Ui.GLOW : Ui.LIGHT);
     }
 
     // ---- Home ----
@@ -517,8 +724,11 @@ final class HostScreen {
         LinearLayout top = ui.line();
         top.setPadding(0, 0, ui.dp(8), 0);
         top.addView(ui.heading(h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening", 32), new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(ui.icon(R.drawable.ic_settings, "Settings", 48, v -> HostPages.settings(this)));
         top.addView(ui.icon(R.drawable.ic_power, "Exit", 48, v -> service.exit()));
         homeBody.addView(top);
+        updateShown = Updater.available > 0;
+        if (updateShown) homeBody.addView(ui.button("Update to 1.0." + Updater.available, v -> Updater.install(a)), ui.wide(-2, 10));
 
         homeDot = ui.dot(Ui.ORANGE);
         homeState = ui.bold(ui.oneLine("", 15, Ui.WHITE));
@@ -537,7 +747,7 @@ final class HostScreen {
 
         if (library.isEmpty()) {
             homeBody.addView(ui.text(!loaded ? "No access to your music yet. Allow \"Music and audio\" for FlexStereo in Android settings."
-                    : "No songs found. Copy some music to this phone, then open the app again.", 15, Ui.DIM), ui.wide(-2, 24));
+                    : "No songs found. Copy some music to this phone, then pull down to refresh.", 15, Ui.DIM), ui.wide(-2, 24));
             refreshStatusSoon();
             return;
         }
@@ -571,7 +781,7 @@ final class HostScreen {
             TextView all = ui.bold(ui.text("Show all " + loved.size(), 15, Ui.ACCENT));
             all.setMinHeight(ui.dp(48));
             all.setGravity(Gravity.CENTER_VERTICAL);
-            all.setOnClickListener(v -> { Group g = new Group("Your favourites", ""); g.songs.addAll(loved); page = LIBRARY; open = g; showRows(); list.setSelection(0); });
+            all.setOnClickListener(v -> { Group g = new Group(LOVED, "", "Your favourites", ""); g.songs.addAll(loved); page = LIBRARY; open = g; showRows(); list.setSelection(0); });
             homeBody.addView(all);
         }
         refreshStatusSoon();
@@ -631,9 +841,55 @@ final class HostScreen {
         if (a.checkSelfPermission(MainActivity.musicPermission()) != PackageManager.PERMISSION_GRANTED) return;
         new Thread(() -> {
             List<Song> found = Song.loadAll(a);
-            a.runOnUiThread(() -> { library = found; loaded = true; if (ui != null) showRows(); });
+            a.runOnUiThread(() -> use(found));
         }).start();
     }
+
+    void use(List<Song> found) {
+        boolean first = !loaded, same = loaded && found.equals(library);
+        if (before >= 0 && pull != null) {
+            int more = found.size() - before;
+            Toast.makeText(a, more > 0 ? more + (more == 1 ? " new song" : " new songs") : "Song list is up to date", Toast.LENGTH_SHORT).show();
+            pull.done();
+        }
+        before = -1;
+        library = found;
+        loaded = true;
+        if (first) { // carry on from last time
+            List<Song> queue = byId(saved.queue());
+            int at = 0;
+            long id = saved.queueSong(), ms = 0;
+            for (int i = 0; i < queue.size(); i++) if (queue.get(i).id == id) { at = i; ms = saved.queueMs(); break; }
+            p.restore(queue, at, ms);
+        }
+        if (ui == null || same) return;
+        reopen();
+        showRows();
+        refresh();
+    }
+    /** Gives the open album or playlist its new contents. */
+    private void reopen() {
+        if (open == null) return;
+        Group was = open;
+        open = null;
+        if (was.kind == LOVED) { open = new Group(LOVED, "", was.name, ""); open.songs.addAll(byId(saved.favourites())); }
+        else for (Group g : groups(was.kind)) if (g.key.equalsIgnoreCase(was.key)) open = g;
+    }
+
+    /** Looks for songs Android hasn't noticed yet, then reads the list again. */
+    private void rescan() {
+        if (a.checkSelfPermission(MainActivity.musicPermission()) != PackageManager.PERMISSION_GRANTED) {
+            pull.done();
+            a.requestPermissions(new String[]{MainActivity.musicPermission()}, 1);
+            return;
+        }
+        before = library.size();
+        String[] places = {path(android.os.Environment.DIRECTORY_DOWNLOADS), path(android.os.Environment.DIRECTORY_MUSIC)};
+        android.media.MediaScannerConnection.scanFile(a, places, null, (f, u) -> { main.removeCallbacks(reload); main.postDelayed(reload, 700); });
+        main.removeCallbacks(reload);
+        main.postDelayed(reload, 3500); // in case the scan says nothing
+    }
+    private static String path(String kind) { return android.os.Environment.getExternalStoragePublicDirectory(kind).getPath(); }
 
     private void sortSongs(List<Song> l) {
         Comparator<Song> byTitle = (x, y) -> x.title.compareToIgnoreCase(y.title);
@@ -646,11 +902,20 @@ final class HostScreen {
     private static boolean has(String s, String q) { return s.toLowerCase(Locale.ROOT).contains(q); }
 
     private List<Group> groups(int kind) {
+        if (kind == PLAYLIST) {
+            List<Group> out = new ArrayList<>();
+            for (Map.Entry<String, List<Long>> e : saved.playlists().entrySet()) {
+                Group g = new Group(PLAYLIST, e.getKey(), e.getKey(), "");
+                g.songs.addAll(byId(e.getValue()));
+                out.add(g);
+            }
+            return out;
+        }
         Map<String, Group> m = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (Song s : library) {
             String key = kind == 1 ? s.album : kind == 2 ? s.artist : s.folder;
             String name = kind == 3 ? key.substring(key.lastIndexOf('/') + 1) : key;
-            m.computeIfAbsent(key, k -> new Group(name, kind == 1 ? s.artist : kind == 3 ? k : "")).songs.add(s);
+            m.computeIfAbsent(key, k -> new Group(kind, k, name, kind == 1 ? s.artist : kind == 3 ? k : "")).songs.add(s);
         }
         List<Group> out = new ArrayList<>(m.values());
         for (Group g : out) sortSongs(g.songs);
@@ -669,12 +934,13 @@ final class HostScreen {
             rows.addAll(hits);
         } else if (open != null) rows.addAll(open.songs);
         else if (tab == 0) { List<Song> all = new ArrayList<>(library); sortSongs(all); rows.addAll(all); }
-        else rows.addAll(groups(tab));
+        else { rows.addAll(groups(tab)); if (tab == PLAYLIST) rows.add(0, NEW_PLAYLIST); }
+        showHead();
         boolean albums = page == LIBRARY && open == null && tab == 1;
         Ui.show(home, page == HOME);
         Ui.show(libraryTop, page == LIBRARY && open == null);
         Ui.show(searchBar, searching);
-        Ui.show(tabBar, page == LIBRARY && open == null);
+        Ui.show(tabs, page == LIBRARY && open == null);
         Ui.show(groupBar, page == LIBRARY && open != null);
         Ui.show(list, page != HOME && !albums);
         Ui.show(grid, albums);
@@ -688,13 +954,11 @@ final class HostScreen {
         if (open != null) Ui.put(groupTitle, open.name);
         for (int i = 0; i < TABS.length; i++) {
             TextView t = (TextView) tabBar.getChildAt(i);
-            t.setTextColor(i == tab ? Ui.BG : 0xFFD5E3DF);
-            ((GradientDrawable) ((RippleDrawable) t.getBackground()).getDrawable(0)).setColor(i == tab ? Ui.ACCENT : Ui.PANEL);
-            t.setSelected(i == tab);
+            ui.paintChip(t, i == tab);
         }
         Ui.put(empty, history ? "Type to search. Your recent searches will show here." : searching ? "Nothing found for \"" + query + "\"."
                 : !loaded ? "No access to your music yet. Allow \"Music and audio\" for FlexStereo in Android settings."
-                : "No songs found. Copy some music to this phone, then open the app again.");
+                : open != null ? "This playlist is empty. Tap the three dots beside a song to add it." : "No songs found. Copy some music to this phone, then pull down to refresh.");
         Ui.show(empty, page != HOME && rows.isEmpty());
         adapter.notifyDataSetChanged();
         covers.notifyDataSetChanged();
@@ -703,6 +967,7 @@ final class HostScreen {
 
     private void tapRow(int i) {
         Object o = rows.get(i);
+        if (o == NEW_PLAYLIST) { newPlaylist(null); return; }
         if (o instanceof String) { searchBox.setText((String) o); searchBox.setSelection(searchBox.length()); return; }
         if (o instanceof Group) { open = (Group) o; showRows(); list.setSelection(0); return; }
         if (page == SEARCH) { remember(); keyboard(false); }
@@ -712,6 +977,7 @@ final class HostScreen {
     }
 
     boolean back() {
+        if (playerOpen && lyricsOpen) { showLyrics(false); return true; }
         if (playerOpen) { openPlayer(false); return true; }
         if (open != null) { open = null; showRows(); return true; }
         if (page != HOME) { goTo(HOME); return true; }
@@ -751,21 +1017,152 @@ final class HostScreen {
 
     private void songMenu(View anchor, Song s) {
         PopupMenu m = new PopupMenu(a, anchor);
-        String[] items = {"Play next", "Add to queue", "Go to album", "Go to artist", saved.isFavourite(s.id) ? "Remove from favourites" : "Add to favourites"};
-        for (int i = 0; i < items.length; i++) m.getMenu().add(0, i, i, items[i]);
-        m.setOnMenuItemClickListener(x -> {
-            int id = x.getItemId();
-            if (id == 4) { saved.toggleFavourite(s.id); paintHeart(); showHome(); return true; }
-            if (id < 2) {
-                p.add(s, id == 0);
-                Toast.makeText(a, id == 0 ? "Plays next" : "Added to queue", Toast.LENGTH_SHORT).show();
-                refresh();
-                return true;
-            }
-            openGroup(id - 1, s);
-            return true;
-        });
+        add(m, "Play next", () -> queue(s, true));
+        add(m, "Add to queue", () -> queue(s, false));
+        add(m, "Add to playlist", () -> choosePlaylist(s));
+        if (open != null && open.kind == PLAYLIST) {
+            String name = open.key;
+            add(m, "Remove from this playlist", () -> {
+                Map<String, List<Long>> all = saved.playlists();
+                if (all.containsKey(name)) all.get(name).remove((Long) s.id);
+                saved.savePlaylists(all);
+                reopen();
+                showRows();
+            });
+        }
+        add(m, "Go to album", () -> openGroup(1, s));
+        add(m, "Go to artist", () -> openGroup(2, s));
+        add(m, saved.isFavourite(s.id) ? "Remove from favourites" : "Add to favourites", () -> { saved.toggleFavourite(s.id); paintHeart(); showHome(); });
         m.show();
+    }
+    private void queue(Song s, boolean next) {
+        p.add(s, next);
+        service.saveQueue();
+        Toast.makeText(a, next ? "Plays next" : "Added to queue", Toast.LENGTH_SHORT).show();
+        refresh();
+    }
+
+    // ---- Playlists ----
+
+    /** Asks for a short text. */
+    void ask(String question, String now, java.util.function.Consumer<String> answer) {
+        EditText t = new EditText(a);
+        t.setSingleLine();
+        t.setText(now);
+        t.setSelection(now.length());
+        t.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        FrameLayout f = new FrameLayout(a);
+        f.setPadding(ui.dp(22), ui.dp(8), ui.dp(22), 0);
+        f.addView(t);
+        AlertDialog d = new AlertDialog.Builder(a).setTitle(question).setView(f).setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (x, w) -> { String s = t.getText().toString().trim(); if (!s.isEmpty()) answer.accept(s); }).create();
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        d.show();
+        ui.style(d);
+        t.requestFocus();
+    }
+    /** @param first a song to put in it, or null */
+    private void newPlaylist(Song first) {
+        ask("Name the playlist", "", name -> {
+            Map<String, List<Long>> all = saved.playlists();
+            if (all.containsKey(name)) { Toast.makeText(a, "You already have a playlist with that name", Toast.LENGTH_SHORT).show(); return; }
+            List<Long> ids = new ArrayList<>();
+            if (first != null) ids.add(first.id);
+            all.put(name, ids);
+            saved.savePlaylists(all);
+            if (first != null) Toast.makeText(a, "Added to " + name, Toast.LENGTH_SHORT).show();
+            showRows();
+        });
+    }
+    private void choosePlaylist(Song s) {
+        LinearLayout c = ui.column();
+        TextView make = ui.item("New playlist", v -> { close(); newPlaylist(s); });
+        make.setTextColor(Ui.ACCENT);
+        c.addView(make);
+        Map<String, List<Long>> all = saved.playlists();
+        for (String name : all.keySet()) c.addView(ui.item(name, v -> {
+            List<Long> ids = all.get(name);
+            boolean had = ids.contains(s.id);
+            if (!had) { ids.add(s.id); saved.savePlaylists(all); }
+            close();
+            Toast.makeText(a, had ? "Already in " + name : "Added to " + name, Toast.LENGTH_SHORT).show();
+            reopen();
+            showRows();
+        }));
+        ScrollView v = new ScrollView(a);
+        v.addView(c);
+        sheet("Add to playlist", v, false);
+    }
+    private void playlistMenu(View anchor) {
+        if (open == null || open.kind != PLAYLIST) return;
+        String name = open.key;
+        PopupMenu m = new PopupMenu(a, anchor);
+        add(m, "Rename", () -> ask("Rename the playlist", name, to -> {
+            Map<String, List<Long>> all = saved.playlists(), renamed = new LinkedHashMap<>();
+            if (to.equals(name)) return;
+            if (all.containsKey(to)) { Toast.makeText(a, "You already have a playlist with that name", Toast.LENGTH_SHORT).show(); return; }
+            for (Map.Entry<String, List<Long>> e : all.entrySet()) renamed.put(e.getKey().equals(name) ? to : e.getKey(), e.getValue());
+            saved.savePlaylists(renamed);
+            for (Group g : groups(PLAYLIST)) if (g.key.equals(to)) open = g;
+            showRows();
+        }));
+        add(m, "Delete playlist", () -> ui.style(new AlertDialog.Builder(a).setTitle("Delete \"" + name + "\"?").setMessage("The songs stay on your phone.")
+                .setNegativeButton("Keep", null).setPositiveButton("Delete", (d, w) -> {
+                    Map<String, List<Long>> all = saved.playlists();
+                    all.remove(name);
+                    saved.savePlaylists(all);
+                    open = null;
+                    showRows();
+                }).show()));
+        m.show();
+    }
+
+    // ---- Top of an open album, artist, folder or playlist ----
+
+    private View buildHead() {
+        headArt = new ArtView(a, ui.dp(26));
+        headTitle = ui.heading("", 28);
+        headTitle.setGravity(Gravity.CENTER);
+        headDetail = ui.text("", 15, Ui.DIM);
+        headDetail.setGravity(Gravity.CENTER);
+        Button play = ui.button("Play", v -> { if (open != null) play(open.songs, 0); });
+        play.setTextColor(Ui.ON_ACCENT);
+        play.setBackground(new InsetDrawable(ui.round(Ui.ACCENT, 18), ui.dp(3)));
+        Button mix = ui.button("Shuffle", v -> { if (open != null) playMixed(open.songs); });
+        headInside = ui.column();
+        headInside.setGravity(Gravity.CENTER_HORIZONTAL);
+        headInside.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(10));
+        headInside.addView(headArt, new LinearLayout.LayoutParams(ui.dp(210), ui.dp(210)));
+        headInside.addView(headTitle, ui.wide(-2, 12));
+        headInside.addView(headDetail, ui.wide(-2, 0));
+        headInside.addView(ui.row(play, mix), ui.wide(-2, 10));
+        FrameLayout f = new FrameLayout(a);
+        f.addView(headInside);
+        listHead = f;
+        return f;
+    }
+    private void showHead() {
+        boolean on = page == LIBRARY && open != null;
+        Ui.show(headInside, on);
+        groupMore.setVisibility(on && open.kind == PLAYLIST ? View.VISIBLE : View.INVISIBLE);
+        if (!on) return;
+        Group g = open;
+        int n = g.songs.size();
+        long ms = 0;
+        for (Song s : g.songs) ms += s.durationMs;
+        Ui.put(headTitle, g.name);
+        Ui.put(headDetail, (g.kind == 1 ? g.detail + "\n" : "") + n + (n == 1 ? " song, " : " songs, ") + Math.max(n == 0 ? 0 : 1, ms / 60000) + " min");
+        headArt.setArt(null);
+        if (n > 0) Art.load(a, g.songs.get(0), 900, b -> { if (open == g) headArt.setArt(b); });
+        shrinkHead(list.getFirstVisiblePosition());
+    }
+    private void shrinkHead(int first) {
+        if (open == null || listHead == null) return;
+        float gone = first > 0 ? 1 : Math.max(0, Math.min(1, -listHead.getTop() / (float) ui.dp(210)));
+        headArt.setScaleX(1 - gone * 0.45f); headArt.setScaleY(1 - gone * 0.45f);
+        headArt.setTranslationY(gone * ui.dp(70));
+        headArt.setAlpha(1 - gone);
+        groupTitle.setAlpha(Math.max(0, gone * 3 - 2));
     }
 
     private static final class Holder { ArtView art; TextView a, b, time; ImageButton more; Object row; }
@@ -807,11 +1204,12 @@ final class HostScreen {
             h.a.setTextColor(shown != null && s.id == shown.id ? Ui.ACCENT : Ui.WHITE);
         } else if (row instanceof Group) {
             Group g = (Group) row;
-            pic = g.songs.get(0);
+            pic = g.songs.isEmpty() ? null : g.songs.get(0);
             h.a.setText(g.name);
             h.b.setText(g.songs.size() + (g.songs.size() == 1 ? " song" : " songs") + (g.detail.isEmpty() ? "" : ", " + g.detail));
             h.a.setTextColor(Ui.WHITE);
-        } else { h.a.setText((String) row); h.a.setTextColor(Ui.WHITE); }
+        } else if (row == NEW_PLAYLIST) { h.a.setText("New playlist"); h.b.setText("Make a list of your own"); h.a.setTextColor(Ui.ACCENT); }
+        else { h.a.setText((String) row); h.a.setTextColor(Ui.WHITE); }
         h.art.setArt(null);
         if (pic != null) Art.load(a, pic, 160, b -> { if (h.row == row) h.art.setArt(b); });
         return v;
@@ -856,7 +1254,7 @@ final class HostScreen {
 
     // ---- Sheets ----
 
-    private Dialog sheet(String heading, View content, boolean tall) {
+    Dialog sheet(String heading, View content, boolean tall) {
         close();
         LinearLayout c = ui.column();
         c.setPadding(ui.dp(16), ui.dp(8), ui.dp(8), ui.dp(16));
@@ -864,7 +1262,7 @@ final class HostScreen {
         float r = ui.dp(20);
         g.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         c.setBackground(g);
-        Dialog d = new Dialog(a, android.R.style.Theme_Material_Dialog);
+        Dialog d = new Dialog(a, Ui.day ? android.R.style.Theme_Material_Light_Dialog : android.R.style.Theme_Material_Dialog);
         LinearLayout top = ui.line();
         top.addView(ui.heading(heading, 22), new LinearLayout.LayoutParams(0, -2, 1));
         top.addView(ui.icon(R.drawable.ic_close, "Close", 48, v -> d.dismiss()));
@@ -887,6 +1285,7 @@ final class HostScreen {
         ListView l = new ListView(a);
         l.setDivider(null);
         List<Song> items = new ArrayList<>();
+        int[] dragging = {-1};
         BaseAdapter q = new BaseAdapter() {
             @Override public int getCount() { return items.size(); }
             @Override public Object getItem(int i) { return items.get(i); }
@@ -899,10 +1298,16 @@ final class HostScreen {
                 words.addView(ui.oneLine(s.artist, 13, Ui.DIM));
                 LinearLayout row = ui.line();
                 row.setMinimumHeight(ui.dp(56));
+                if (i == dragging[0]) row.setBackground(ui.round(Ui.BUTTON, 14));
+                ImageView grip = ui.image(R.drawable.ic_drag, 24, Ui.DIM);
+                ((LinearLayout.LayoutParams) grip.getLayoutParams()).setMargins(ui.dp(8), 0, ui.dp(12), 0);
+                grip.setContentDescription("Drag to move");
+                row.addView(grip);
                 row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
                 if (!current) {
                     ImageButton x = ui.icon(R.drawable.ic_close, "Remove from queue", 48, v -> {
                         synchronized (p) { p.queue.remove(i); items.clear(); items.addAll(p.queue.items()); }
+                        service.saveQueue();
                         notifyDataSetChanged();
                     });
                     x.setFocusable(false);
@@ -915,35 +1320,68 @@ final class HostScreen {
         synchronized (p) { items.addAll(p.queue.items()); }
         l.setAdapter(q);
         l.setOnItemClickListener((x, v, i, id) -> { service.requestFocus(); p.jump(i); refresh(); q.notifyDataSetChanged(); });
+        l.setOnTouchListener((v, e) -> {
+            int at = l.pointToPosition(l.getWidth() / 2, (int) e.getY());
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (e.getX() > ui.dp(48) || at < 0) return false;
+                    dragging[0] = at;
+                    Ui.tick(l);
+                    q.notifyDataSetChanged();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (dragging[0] < 0) return false;
+                    if (e.getY() < ui.dp(50)) l.scrollListBy(-ui.dp(10));
+                    else if (e.getY() > l.getHeight() - ui.dp(50)) l.scrollListBy(ui.dp(10));
+                    if (at < 0 || at == dragging[0]) return true;
+                    synchronized (p) { p.queue.move(dragging[0], at); items.clear(); items.addAll(p.queue.items()); }
+                    dragging[0] = at;
+                    q.notifyDataSetChanged();
+                    return true;
+                default:
+                    if (dragging[0] < 0) return false;
+                    dragging[0] = -1;
+                    q.notifyDataSetChanged();
+                    service.saveQueue();
+                    return true;
+            }
+        });
         sheet("Play queue", l, true);
         l.setSelection(Math.max(0, p.queue.index() - 1));
     }
 
-    private void showSpeakers() {
-        close();
-        Dialog d = new Dialog(a, android.R.style.Theme_Material_NoActionBar);
+    void showSpeakers() {
+        Page made = page("Speakers");
+        LinearLayout c = made.body;
+        ScrollView scroll = made.scroll;
         SpeakerView.Level level = () -> service.out.renderer.level;
-        LinearLayout c = ui.column();
-        c.setPadding(ui.dp(22), ui.dp(8), ui.dp(22), ui.dp(16));
-        ImageButton back = ui.icon(R.drawable.ic_back, "Back", 48, v -> d.dismiss());
-        LinearLayout.LayoutParams edge = new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48));
-        edge.setMarginStart(-ui.dp(10));
-        c.addView(back, edge);
-        c.addView(ui.heading("Speakers", 32));
         stateDot = ui.dot(Ui.ORANGE);
-        stateText = ui.text("", 15, 0xFFC3D3CF);
+        stateText = ui.text("", 15, Ui.DIM);
         stateText.setPadding(0, 0, 0, 0);
         LinearLayout state = ui.line(stateDot);
         state.addView(stateText, new LinearLayout.LayoutParams(0, -2, 1));
         state.setPadding(ui.dp(4), ui.dp(2), 0, 0);
         c.addView(state);
+        codeFor = "";
+        code = new ImageView(a);
+        code.setContentDescription("Code for the second phone to scan");
+        code.setBackground(ui.round(0xFFFFFFFF, 14));
+        code.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+        codeCard = ui.line();
+        codeCard.setBackground(ui.round(Ui.PANEL, 24));
+        codeCard.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14));
+        codeCard.addView(code, new LinearLayout.LayoutParams(ui.dp(132), ui.dp(132)));
+        TextView how = ui.text("On the second phone, tap Join, then \"Scan the host's code instead\", and point it here.", 15, Ui.WHITE);
+        how.setPadding(ui.dp(14), 0, 0, 0);
+        codeCard.addView(how, new LinearLayout.LayoutParams(0, -2, 1));
+        c.addView(codeCard, ui.wide(-2, 14));
 
-        leftSpeaker = new SpeakerView(a, Ui.ACCENT, level);
+        leftSpeaker = new SpeakerView(a, Ui.GLOW, level);
         rightSpeaker = new SpeakerView(a, Ui.ORANGE, level);
         leftName = ui.text("", 14, Ui.DIM);
         rightName = ui.text("", 14, Ui.DIM);
-        ImageButton swap = ui.icon(R.drawable.ic_swap, "Swap left and right", 48, v -> { p.swapped = !p.swapped; service.saveSettings(); refresh(); });
-        swap.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x30FFFFFF), ui.round(0xFF233531, 24), null));
+        ImageButton swap = ui.icon(R.drawable.ic_swap, "Swap left and right", 48, v -> { Ui.tick(v); p.swapped = !p.swapped; service.saveSettings(); refresh(); });
+        swap.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.RIPPLE), ui.round(Ui.BUTTON, 24), null));
         LinearLayout pair = ui.line();
         pair.setGravity(Gravity.TOP);
         pair.addView(side(leftSpeaker, "Left", leftName), new LinearLayout.LayoutParams(0, -2, 1));
@@ -969,16 +1407,19 @@ final class HostScreen {
         volume.addView(second);
         c.addView(volume, ui.wide(-2, 24));
 
-        Switch separate = new Switch(a);
-        separate.setText("Set each speaker separately");
-        separate.setTypeface(ui.regular);
-        separate.setTextSize(16);
-        separate.setTextColor(Ui.WHITE);
-        separate.setPadding(ui.dp(18), 0, ui.dp(14), 0);
-        separate.setBackground(ui.round(Ui.PANEL, 20));
-        separate.setChecked(!p.sameVolume);
+        Switch separate = ui.toggle("Set each speaker separately", !p.sameVolume);
         separate.setOnCheckedChangeListener((v, on) -> { service.setSameVolume(!on); Ui.show(second, on); refresh(); });
         c.addView(separate, ui.wide(56, 10));
+
+        autoText = ui.text("", 14, Ui.DIM);
+        autoButton = ui.button("Sync automatically", v -> startAutoSync());
+        autoButton.setTextColor(Ui.ON_ACCENT);
+        autoButton.setBackground(ui.round(Ui.ACCENT, 18));
+        LinearLayout auto = ui.column();
+        auto.setBackground(ui.round(Ui.PANEL, 20));
+        auto.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(14));
+        auto.addView(autoText); auto.addView(autoButton, ui.wide(54, 10));
+        c.addView(auto, ui.wide(-2, 10));
 
         LinearLayout tune = ui.column();
         tune.setPadding(ui.dp(14), 0, ui.dp(14), ui.dp(14));
@@ -995,7 +1436,7 @@ final class HostScreen {
         tune.setVisibility(View.GONE);
         ImageView arrow = ui.image(R.drawable.ic_chevron, 20, Ui.DIM);
         LinearLayout words = ui.column();
-        TextView t1 = ui.text("Fine-tune the sync", 16, Ui.WHITE), t2 = ui.text("Use this if you hear an echo", 13, Ui.DIM);
+        TextView t1 = ui.text("Fine-tune the sync", 16, Ui.WHITE), t2 = ui.text("Set it by ear instead", 13, Ui.DIM);
         t1.setPadding(0, 0, 0, 0); t2.setPadding(0, 0, 0, 0);
         words.addView(t1); words.addView(t2);
         LinearLayout head = ui.line();
@@ -1003,7 +1444,6 @@ final class HostScreen {
         head.setMinimumHeight(ui.dp(68));
         head.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         head.addView(arrow);
-        ScrollView scroll = new ScrollView(a);
         head.setOnClickListener(v -> {
             boolean on = tune.getVisibility() != View.VISIBLE;
             Ui.show(tune, on);
@@ -1018,25 +1458,42 @@ final class HostScreen {
         TextView leave = ui.bold(ui.text("Disconnect", 16, Ui.RED));
         leave.setGravity(Gravity.CENTER);
         leave.setMinHeight(ui.dp(48));
-        leave.setOnClickListener(v -> { close(); a.stopService(new Intent(a, StereoService.class)); });
+        leave.setOnClickListener(v -> { close(); a.disconnect(); });
         TextView quit = ui.bold(ui.text("Exit app", 16, Ui.RED));
         quit.setGravity(Gravity.CENTER);
         quit.setMinHeight(ui.dp(48));
         quit.setOnClickListener(v -> { close(); service.exit(); });
         c.addView(ui.row(leave, quit), ui.wide(-2, 14));
 
+        speakers = true;
+        refresh();
+        made.dialog.show();
+    }
+
+    /** A full-screen page with a back button. */
+    static final class Page { Dialog dialog; LinearLayout body; ScrollView scroll; }
+    Page page(String name) {
+        close();
+        Page made = new Page();
+        Dialog d = made.dialog = new Dialog(a, Ui.base());
+        LinearLayout c = made.body = ui.column();
+        c.setPadding(ui.dp(22), ui.dp(8), ui.dp(22), ui.dp(24));
+        ImageButton back = ui.icon(R.drawable.ic_back, "Back", 48, v -> d.dismiss());
+        LinearLayout.LayoutParams edge = new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48));
+        edge.setMarginStart(-ui.dp(10));
+        c.addView(back, edge);
+        c.addView(ui.heading(name, 32));
+        ScrollView scroll = made.scroll = new ScrollView(a);
         scroll.setBackgroundColor(Ui.BG);
         scroll.setFillViewport(true);
         scroll.addView(c);
         d.setContentView(scroll);
         Window w = d.getWindow();
         w.setStatusBarColor(Ui.BG);
-        w.setNavigationBarColor(Ui.BG);
-        d.setOnDismissListener(x -> { if (sheet == d) { sheet = null; speakers = false; } });
+        Ui.bars(w, scroll, 0, false);
+        d.setOnDismissListener(x -> { if (sheet == d) { sheet = null; speakers = false; updateRow = null; } });
         sheet = d;
-        speakers = true;
-        refresh();
-        d.show();
+        return made;
     }
 
     private View side(View picture, String name, TextView who) {
@@ -1063,6 +1520,14 @@ final class HostScreen {
                 + (ips.isEmpty() ? "no Wi-Fi or hotspot" : String.join(" or ", ips)) : now.good ? now.title : now.title + ". " + now.detail);
         Ui.put(leftName, p.swapped ? now.there : now.here);
         Ui.put(rightName, p.swapped ? now.here : now.there);
+        boolean alone = !service.hostLink.connected() && !ips.isEmpty();
+        Ui.show(codeCard, alone);
+        if (alone && !codeFor.equals(ips.toString())) { codeFor = ips.toString(); code.setImageBitmap(HostPages.code(ips)); }
+        Ui.put(autoText, !autoSync.status.isEmpty() ? autoSync.status : "Put this phone between the speakers. It plays a few chirps and listens with its microphone.");
+        Ui.put(autoButton, autoSync.busy ? "Listening…" : "Sync automatically");
+        autoButton.setEnabled(!autoSync.busy);
+        autoButton.setAlpha(autoSync.busy ? 0.5f : 1);
+        if (!delayBar.isPressed()) delayBar.setProgress(p.delay + 500);
         Ui.put(detail, MainActivity.sync(service));
         Ui.put(clicks, test == HostPlayer.CLICKS ? "Stop clicks" : "Sync clicks");
         Ui.put(sides, test == HostPlayer.SIDES ? "Stop check" : "Left/right check");

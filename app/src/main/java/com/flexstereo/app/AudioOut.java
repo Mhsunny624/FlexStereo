@@ -42,6 +42,7 @@ final class AudioOut {
         long written = 0, opened = 0;
         AudioTimestamp ts = new AudioTimestamp();
         short[] out = new short[CHUNK * 2];
+        int delay = source.delayMs();
         while (running) {
             try {
                 Stream s = source.stream();
@@ -54,6 +55,7 @@ final class AudioOut {
                     opened = System.nanoTime();
                     renderer.reset();
                 }
+                if (delay != source.delayMs()) { delay = source.delayMs(); renderer.reset(); } // take up a new delay at once
                 long now = System.nanoTime();
                 boolean exact = track.getTimestamp(ts) && ts.framePosition > 0 && now - ts.nanoTime < 2_000_000_000L;
                 double heard = exact ? ts.nanoTime + (written - ts.framePosition) * 1e9 / rate

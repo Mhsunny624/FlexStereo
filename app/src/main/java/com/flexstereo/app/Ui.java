@@ -11,8 +11,63 @@ import android.widget.*;
 
 /** Small helpers for building screens in code. */
 final class Ui {
-    static final int BG = 0xFF0C1513, PANEL = 0xFF172522, RAISED = 0xFF234039, DIM = 0xFFB4C6C1, WHITE = 0xFFF3F8F6,
-            ACCENT = 0xFF5EC8B8, ORANGE = 0xFFF2B071, GREEN = 0xFF7BE08A, RED = 0xFFFFB4A8;
+    /** The same in every theme. INK and LIGHT are for the player, which is always dark. */
+    static final int INK = 0xFF0C1513, LIGHT = 0xFFF3F8F6, ORANGE = 0xFFF2B071, GREEN = 0xFF4FC46A, SOFT_RED = 0xFFFFB4A8;
+    static final int DARK = 0, BLACK = 1, DAY = 2, SYSTEM = 3;
+    static final int[] ACCENTS = {0xFF5EC8B8, 0xFF8FB8FF, 0xFFF28FA6, 0xFFD6E46A}, DAY_ACCENTS = {0xFF0B7468, 0xFF2C5BC0, 0xFFB03358, 0xFF5A6800};
+    static final String[] ACCENT_NAMES = {"Teal", "Blue", "Pink", "Lime"};
+    /** Set by useTheme. WHITE is the main text colour and GLOW the accent on dark surfaces. */
+    static int BG, PANEL, RAISED, BUTTON, DIM, WHITE, ACCENT, ON_ACCENT, GLOW, RED, RIPPLE;
+    static boolean day;
+    static { colours(DARK, 0); }
+
+    private static void colours(int theme, int accent) {
+        day = theme == DAY;
+        boolean black = theme == BLACK;
+        BG = day ? 0xFFF1F6F4 : black ? 0xFF000000 : INK;
+        PANEL = day ? 0xFFFFFFFF : black ? 0xFF121A18 : 0xFF172522;
+        RAISED = day ? 0xFFCFE6E0 : black ? 0xFF1D332E : 0xFF234039;
+        BUTTON = day ? 0xFFDAE6E2 : black ? 0xFF22332F : 0xFF2A3F3A;
+        DIM = day ? 0xFF4A5F5A : 0xFFB4C6C1;
+        WHITE = day ? 0xFF10201C : LIGHT;
+        GLOW = ACCENTS[accent];
+        ACCENT = day ? DAY_ACCENTS[accent] : GLOW;
+        ON_ACCENT = day ? 0xFFFFFFFF : INK;
+        RED = day ? 0xFFB3261E : SOFT_RED;
+        RIPPLE = day ? 0x22000000 : 0x30FFFFFF;
+    }
+
+    /** Call before the screen is created. */
+    static void useTheme(android.app.Activity a) {
+        android.content.SharedPreferences p = a.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        int theme = p.getInt("theme", DARK), accent = Math.max(0, Math.min(3, p.getInt("accent", 0)));
+        boolean night = (a.getResources().getConfiguration().uiMode & 0x30) == 0x20;
+        colours(theme == SYSTEM ? night ? DARK : DAY : theme, accent);
+        a.setTheme(base());
+        int[] styles = day ? new int[]{R.style.DayTeal, R.style.DayBlue, R.style.DayPink, R.style.DayLime} : new int[]{R.style.Teal, R.style.Blue, R.style.Pink, R.style.Lime};
+        a.getTheme().applyStyle(styles[accent], true);
+        a.getWindow().setBackgroundDrawable(new ColorDrawable(BG));
+    }
+    static int base() { return day ? R.style.AppTheme_Day : R.style.AppTheme; }
+
+    /** Status and navigation bar icons that can be read on this background. */
+    static void bars(Window w, View root, int flags, boolean darkScreen) {
+        boolean darkIcons = day && !darkScreen;
+        w.setNavigationBarColor(darkScreen ? INK : BG);
+        root.setSystemUiVisibility(flags | (darkIcons ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
+    }
+    static final int EDGE = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+    static void tick(View v) { v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); }
+    void style(android.app.AlertDialog box) {
+        box.getWindow().setBackgroundDrawable(new InsetDrawable(round(PANEL, 26), dp(20)));
+        for (int which = -3; which < 0; which++) {
+            Button b = box.getButton(which);
+            if (b != null) { b.setAllCaps(false); b.setTypeface(semibold); b.setTextColor(ACCENT); }
+        }
+    }
+    /** Colour for headings and icons made from now on. */
+    int fg = WHITE;
+
     interface IntAction { void run(int v); }
     final Context c;
     private final float density;
@@ -48,7 +103,7 @@ final class Ui {
         return t;
     }
     TextView bold(TextView t) { t.setTypeface(semibold); return t; }
-    TextView heading(String s, int size) { TextView t = text(s, size, WHITE); t.setTypeface(display); return t; }
+    TextView heading(String s, int size) { TextView t = text(s, size, fg); t.setTypeface(display); return t; }
     TextView oneLine(String s, int size, int color) {
         TextView t = text(s, size, color);
         t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END);
@@ -58,12 +113,13 @@ final class Ui {
         Button b = new Button(c);
         b.setText(s); b.setAllCaps(false); b.setTypeface(semibold); b.setTextSize(15); b.setTextColor(WHITE); b.setMinHeight(dp(54)); b.setOnClickListener(l);
         press(b);
-        b.setBackground(new InsetDrawable(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x40FFFFFF), round(0xFF2A3F3A, 18), null), dp(3)));
+        b.setBackground(new InsetDrawable(new RippleDrawable(android.content.res.ColorStateList.valueOf(RIPPLE), round(BUTTON, 18), null), dp(3)));
         return b;
     }
     ImageButton icon(int res, String label, int size, View.OnClickListener l) {
         ImageButton b = new ImageButton(c);
         b.setImageResource(res);
+        b.setColorFilter(fg);
         b.setContentDescription(label);
         b.setScaleType(ImageView.ScaleType.FIT_CENTER);
         int pad = dp(Math.max(12, size * 0.24f));
@@ -79,7 +135,7 @@ final class Ui {
     ImageButton playButton(int color, View.OnClickListener l) {
         ImageButton b = icon(R.drawable.ic_play, "Play", 78, l);
         b.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x33000000), round(color, 28), null));
-        b.setColorFilter(BG);
+        b.setColorFilter(INK);
         b.setTag(color);
         return b;
     }
@@ -108,7 +164,7 @@ final class Ui {
     }
     /** Turns a layout into a rounded, tappable card. */
     <T extends View> T card(T v, int color, float radius, View.OnClickListener l) {
-        v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x30FFFFFF), round(color, radius), null));
+        v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(RIPPLE), round(color, radius), null));
         if (l != null) { v.setOnClickListener(l); press(v); }
         return v;
     }
@@ -132,9 +188,9 @@ final class Ui {
         return p;
     }
     /** Draws behind the status bar, and tells the screen how much room to leave. */
-    static void edge(android.app.Activity a, View root, IntAction top) {
+    static void edge(android.app.Activity a, View root, boolean darkScreen, IntAction top) {
         a.getWindow().setStatusBarColor(0);
-        root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        bars(a.getWindow(), root, EDGE, darkScreen);
         root.setOnApplyWindowInsetsListener((v, i) -> {
             v.setPadding(i.getSystemWindowInsetLeft(), 0, i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
             top.run(i.getSystemWindowInsetTop());
@@ -159,6 +215,48 @@ final class Ui {
             public void onStopTrackingTouch(SeekBar s) { }
         });
         return b;
+    }
+    /** Rounded choice; the chosen one is filled. */
+    TextView chip(String s, boolean on) {
+        TextView t = bold(text(s, 15, on ? ON_ACCENT : WHITE));
+        t.setSingleLine();
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(16), 0, dp(16), 0);
+        t.setSelected(on);
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(-2, dp(48));
+        l.setMarginEnd(dp(8));
+        t.setLayoutParams(l);
+        return card(t, on ? ACCENT : PANEL, 18, null);
+    }
+    void paintChip(TextView t, boolean on) {
+        t.setTextColor(on ? ON_ACCENT : WHITE);
+        t.setSelected(on);
+        ((GradientDrawable) ((RippleDrawable) t.getBackground()).getDrawable(0)).setColor(on ? ACCENT : PANEL);
+    }
+    Switch toggle(String s, boolean on) {
+        Switch w = new Switch(c);
+        w.setText(s); w.setTypeface(regular); w.setTextSize(16); w.setTextColor(WHITE);
+        w.setPadding(dp(18), 0, dp(14), 0);
+        w.setBackground(round(PANEL, 20));
+        w.setChecked(on);
+        return w;
+    }
+    /** A card that leads to another page. */
+    LinearLayout link(String name, String detail, View.OnClickListener l) {
+        LinearLayout words = column(), r = line();
+        words.addView(text(name, 16, WHITE)); words.addView(text(detail, 13, DIM));
+        r.setPadding(dp(14), dp(8), dp(14), dp(8));
+        r.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        r.addView(image(R.drawable.ic_chevron, 20, DIM));
+        return card(r, PANEL, 20, l);
+    }
+    /** One line of a list of choices. */
+    TextView item(String s, View.OnClickListener l) {
+        TextView t = text(s, 17, WHITE);
+        t.setMinHeight(dp(52));
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setOnClickListener(l);
+        return t;
     }
     static String time(long ms) {
         long s = ms / 1000;

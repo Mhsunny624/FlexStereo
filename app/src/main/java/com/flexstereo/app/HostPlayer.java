@@ -7,7 +7,8 @@ import java.util.*;
 
 /** Decodes songs on the host and feeds the same audio to both phones. */
 final class HostPlayer implements AudioOut.Source {
-    static final int CLICKS = 1, SIDES = 2;
+    static final int CLICKS = 1, SIDES = 2, LISTEN = 3;
+    private static final long FADE_NS = 20_000_000_000L;
     private final Context context;
     private final HostLink link;
     private volatile Stream stream;
@@ -24,6 +25,9 @@ final class HostPlayer implements AudioOut.Source {
     volatile boolean sameVolume = true;
     /** Positive delays this phone's speaker, negative delays the other one. */
     volatile int delay;
+    /** When to stop for the night, in System.nanoTime, or 0. */
+    volatile long sleepAt;
+    volatile boolean sleepAfterSong, asleep;
 
     HostPlayer(Context c, HostLink l) { context = c; link = l; }
 
@@ -47,6 +51,18 @@ final class HostPlayer implements AudioOut.Source {
         if (list.isEmpty()) return;
         queue.set(list, start);
         begin(0);
+    }
+    /** Puts back the last session's queue, without playing. */
+    synchronized void restore(List<Song> list, int at, long ms) {
+        if (song() != null || list.isEmpty()) return;
+        queue.restore(list, at);
+        resumeMs = Math.max(0, Math.min(ms, Math.max(0, song().durationMs - 1000)));
+    }
+    synchronized void setSleep(long minutes, boolean afterSong) {
+        boolean fading = sleepAt != 0 && System.nanoTime() > sleepAt - FADE_NS - 7_000_000_000L;
+        sleepAt = minutes > 0 ? System.nanoTime() + minutes * 60_000_000_000L : 0;
+        sleepAfterSong = afterSong;
+        if (fading && playing && test == 0) begin(positionMs()); // replaces sound already faded
     }
     synchronized void jump(int i) { if (queue.jump(i)) begin(0); }
     synchronized void next() { if (queue.next(false)) begin(0); }
@@ -94,11 +110,13 @@ final class HostPlayer implements AudioOut.Source {
 
     /** Called a few times a second. */
     synchronized void tick() {
+        if (sleepAt != 0 && System.nanoTime() >= sleepAt) { if (playing) pause(); asleep = true; return; }
         Stream s = stream;
         if (!playing || s == null || endFrame < 0) return;
         double frame = (System.nanoTime() - s.startNs) * (double) s.rate / 1e9;
         if (frame > endFrame + s.rate * (0.4 + Math.abs(delay) / 1000.0)) {
-            if (queue.next(true)) begin(0);
+            if (sleepAfterSong) { halt(); resumeMs = 0; queue.next(false); asleep = true; }
+            else if (queue.next(true)) begin(0);
             else { halt(); resumeMs = 0; }
         }
     }
@@ -133,18 +151,33 @@ final class HostPlayer implements AudioOut.Source {
             long frame = s.buffer.end();
             while (s.epoch == epoch && frame - (System.nanoTime() - s.startNs) / 1e9 * s.rate > 6.0 * s.rate) Net.sleep(30);
             if (s.epoch != epoch) return false;
+            part = fade(s, frame, part, n);
             s.buffer.write(frame, part, n);
             link.sendPcm(s.epoch, frame, part, n);
         }
         return true;
     }
 
+    private short[] fade(Stream s, long frame, short[] pcm, int n) {
+        long end = sleepAt;
+        double left = end == 0 ? 1e9 : (end - s.startNs) / 1e9 - frame / (double) s.rate;
+        if (left > FADE_NS / 1e9 + 1) return pcm;
+        short[] out = new short[n * 2];
+        for (int i = 0; i < n; i++) {
+            double g = Math.max(0, Math.min(1, (left - i / (double) s.rate) * 1e9 / FADE_NS));
+            out[i * 2] = (short) (pcm[i * 2] * g * g);
+            out[i * 2 + 1] = (short) (pcm[i * 2 + 1] * g * g);
+        }
+        return out;
+    }
+
     private void runTest(int e, int kind) {
         int rate = 44100;
-        Stream s = open(e, rate, 0, kind == CLICKS ? "Sync clicks" : "Left / right check");
+        Stream s = open(e, rate, 0, kind == CLICKS ? "Sync clicks" : kind == LISTEN ? "Listening to the speakers" : "Left / right check");
         if (s == null) return;
-        short[] loop = new short[rate * 2 * (kind == CLICKS ? 1 : 3)];
-        if (kind == CLICKS) { tone(loop, 0, 0, 25, 1500); tone(loop, 1, 0, 25, 1500); }
+        short[] loop = kind == LISTEN ? SyncMeter.pattern() : new short[rate * 2 * (kind == CLICKS ? 1 : 3)];
+        if (kind == LISTEN) { }
+        else if (kind == CLICKS) { tone(loop, 0, 0, 25, 1500); tone(loop, 1, 0, 25, 1500); }
         else { // one beep on the left, then two on the right
             tone(loop, 0, 0, 300, 500);
             tone(loop, 1, rate * 3 / 2, 180, 800);

@@ -25,7 +25,7 @@ final class SpeakerView extends View {
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(color);
         c.drawRoundRect(0, 0, 124, 172, 30, 30, paint);
-        paint.setColor(Ui.BG);
+        paint.setColor(Ui.INK);
         c.drawCircle(62, 38, 16 + shown * 2, paint);
         c.drawCircle(62, 108, 40 + shown * 6, paint);
         paint.setColor(color);

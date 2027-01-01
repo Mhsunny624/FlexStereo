@@ -1,0 +1,169 @@
+package com.flexstereo.app;
+
+import static org.junit.Assert.*;
+import android.content.*;
+import android.graphics.*;
+import android.net.Uri;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import java.util.function.Predicate;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.android.controller.*;
+import org.robolectric.annotation.*;
+import org.robolectric.shadows.*;
+
+/** Opens every screen without a phone, to catch crashes before a release. Pictures go to build/shots. */
+@RunWith(RobolectricTestRunner.class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@LooperMode(LooperMode.Mode.PAUSED)
+@Config(qualifiers = "w411dp-h891dp-xhdpi")
+public class ScreensTest {
+    private ActivityController<MainActivity> c;
+    private ServiceController<StereoService> service;
+    private SharedPreferences prefs;
+
+    @Before public void setUp() {
+        prefs = RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0);
+        prefs.edit().putBoolean("auto", false).commit();
+        Updater.available = 0;
+    }
+    @After public void tearDown() {
+        if (c != null) c.pause().stop().destroy();
+        if (service != null) service.destroy();
+        idle(1000);
+    }
+
+    private static void idle(long ms) { Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms)); }
+    private static Song song(int id, String title, String artist, String album) {
+        Song s = new Song();
+        s.id = id; s.uri = Uri.parse("content://media/external/audio/media/" + id);
+        s.title = title; s.artist = artist; s.album = album; s.folder = "/storage/emulated/0/Download"; s.durationMs = 200000 + id * 1000; s.added = id;
+        return s;
+    }
+    private static List<Song> songs() {
+        return new ArrayList<>(List.of(song(1, "Blue Harbour", "Mina Vale", "Tidelines"), song(2, "Copper Rain", "Mina Vale", "Tidelines"),
+                song(3, "Night Ferry", "Orchid Static", "Low Orbit"), song(4, "A very long song title that has to be shortened somewhere", "Sol Kade", "Zenith")));
+    }
+    private MainActivity start(String role) {
+        c = Robolectric.buildActivity(MainActivity.class).create().start().resume().visible();
+        idle(300);
+        if (role != null) {
+            service = Robolectric.buildService(StereoService.class, new Intent().putExtra("role", role).putExtra("address", ""));
+            service.create().startCommand(0, 1);
+            idle(600);
+        }
+        return c.get();
+    }
+    private HostScreen host() throws Exception {
+        java.lang.reflect.Field f = MainActivity.class.getDeclaredField("host");
+        f.setAccessible(true);
+        HostScreen h = (HostScreen) f.get(c.get());
+        assertNotNull(h);
+        return h;
+    }
+    private static View find(View v, Predicate<View> p) {
+        if (v.getVisibility() != View.VISIBLE) return null;
+        if (p.test(v)) return v;
+        if (v instanceof ViewGroup) for (int i = ((ViewGroup) v).getChildCount() - 1; i >= 0; i--) { View r = find(((ViewGroup) v).getChildAt(i), p); if (r != null) return r; }
+        return null;
+    }
+    private View top() {
+        android.app.Dialog d = ShadowDialog.getLatestDialog();
+        return d != null && d.isShowing() ? d.getWindow().getDecorView() : c.get().getWindow().getDecorView();
+    }
+    private View see(String s) {
+        View v = find(top(), x -> s.contentEquals(x instanceof TextView ? ((TextView) x).getText() : "") || s.equals(String.valueOf(x.getContentDescription())));
+        assertNotNull("can't see: " + s, v);
+        return v;
+    }
+    private void tap(String s) {
+        View v = see(s);
+        while (!v.hasOnClickListeners() && v.getParent() instanceof View) v = (View) v.getParent();
+        assertTrue("can't tap: " + s, v.performClick());
+        idle(700);
+    }
+    private void back() { ShadowDialog d = Shadows.shadowOf(ShadowDialog.getLatestDialog()); ShadowDialog.getLatestDialog().dismiss(); idle(400); }
+    private void shot(String name) throws IOException {
+        idle(300);
+        View v = top();
+        if (v.getWidth() == 0) return;
+        Bitmap b = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888);
+        v.draw(new Canvas(b));
+        File f = new File("build/shots/" + name + ".png");
+        f.getParentFile().mkdirs();
+        try (OutputStream o = new FileOutputStream(f)) { b.compress(Bitmap.CompressFormat.PNG, 90, o); }
+    }
+
+    @Test public void firstScreen() throws Exception {
+        prefs.edit().putString("role", "host").commit();
+        start(null);
+        see("Continue as host"); see("Connect when I open the app"); shot("start");
+        tap("Need help connecting?"); see("Scan code");
+    }
+
+    private void tour(String tag) throws Exception {
+        start("host");
+        HostScreen h = host();
+        h.use(songs());
+        idle(500);
+        see("Recently added"); shot(tag + "-home");
+        tap("Library"); tap("Songs"); tap("Blue Harbour"); see("Open player"); shot(tag + "-songs");
+        tap("Playlists"); see("New playlist"); tap("New playlist");
+        ((EditText) find(top(), v -> v instanceof EditText)).setText("Road trip");
+        ((android.app.AlertDialog) ShadowDialog.getLatestDialog()).getButton(-1).performClick(); idle(400);
+        tap("Road trip".equals("") ? "" : "Songs"); h.saved.savePlaylists(new LinkedHashMap<>(Map.of("Road trip", new ArrayList<>(List.of(1L, 3L, 4L)))));
+        tap("Playlists"); see("Road trip"); shot(tag + "-playlists");
+        ListView list = (ListView) find(top(), v -> v instanceof ListView);
+        list.performItemClick(list.getChildAt(2), 2, 2); idle(500); see("Shuffle"); shot(tag + "-playlist"); tap("Back");
+        tap("Albums"); shot(tag + "-albums");
+        tap("Open player"); idle(600); see("Show lyrics"); shot(tag + "-player");
+        tap("Next"); idle(600); see("Copper Rain"); tap("Previous"); idle(600); see("Blue Harbour");
+        tap("Show lyrics"); shot(tag + "-lyrics"); tap("Hide lyrics");
+        tap("Play queue"); shot(tag + "-queue"); tap("Close");
+        HostPages.sleep(h); idle(300); shot(tag + "-sleep"); tap("30 minutes"); see("Stops in 30 minutes");
+        HostPages.equalizer(h); idle(300); tap("Rock"); shot(tag + "-eq"); assertTrue(h.saved.eqOn()); back();
+        h.showSpeakers(); idle(400); see("Sync automatically"); tap("Fine-tune the sync"); shot(tag + "-speakers"); back();
+        HostPages.settings(h); idle(300); see("Equalizer"); shot(tag + "-settings"); back();
+        h.showStand(); idle(300); shot(tag + "-stand"); back();
+        RuntimeEnvironment.setQualifiers("+land"); c.configurationChange(RuntimeEnvironment.getApplication().getResources().getConfiguration()); idle(500); shot(tag + "-wide");
+    }
+    @Test public void hostDark() throws Exception { tour("dark"); }
+    @Test public void hostLight() throws Exception { prefs.edit().putInt("theme", Ui.DAY).putInt("accent", 1).commit(); tour("light"); }
+
+    @Test public void carriesOnFromLastTime() throws Exception {
+        prefs.edit().putString("queue", "3,2,1").putLong("queueSong", 2).putLong("queueMs", 61000).commit();
+        start("host");
+        HostScreen h = host();
+        h.use(songs());
+        idle(300);
+        assertEquals("Copper Rain", h.p.song().title);
+        assertEquals(61000, h.p.positionMs());
+        assertFalse(h.p.playing);
+    }
+
+    @Test public void secondPhone() throws Exception { start("client"); see("Looking for the host"); see("Scan the host's code instead"); shot("second"); }
+
+    @Test public void opensByItself() {
+        prefs.edit().putBoolean("auto", true).putString("role", "host").commit();
+        c = Robolectric.buildActivity(MainActivity.class).create().start().resume().visible();
+        Intent i = Shadows.shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService();
+        assertEquals("host", i.getStringExtra("role"));
+    }
+
+    @Test public void codeCanBeRead() throws Exception {
+        Bitmap b = HostPages.code(List.of("192.168.0.12", "10.0.0.4"));
+        int w = b.getWidth();
+        int[] px = new int[w * w];
+        b.getPixels(px, 0, w, 0, 0, w, w);
+        int big = w + 200;
+        int[] page = new int[big * big];
+        Arrays.fill(page, -1);
+        for (int y = 0; y < w; y++) System.arraycopy(px, y * w, page, (y + 100) * big + 100, w);
+        String t = new com.google.zxing.qrcode.QRCodeReader().decode(new com.google.zxing.BinaryBitmap(new com.google.zxing.common.HybridBinarizer(new com.google.zxing.RGBLuminanceSource(big, big, page)))).getText();
+        assertEquals("FLEXSTEREO1|192.168.0.12,10.0.0.4", t);
+    }
+}

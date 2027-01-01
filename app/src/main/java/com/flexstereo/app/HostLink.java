@@ -15,6 +15,7 @@ final class HostLink {
         default void onVolume(float v) { }
         /** The second phone can show songs and send commands. */
         default void onReady() { }
+        default void onEqReady() { }
         /** 0 play or pause, 1 next, 2 previous. */
         default void onCommand(int c) { }
     }
@@ -141,13 +142,17 @@ final class HostLink {
     void sendSong(String title, String artist) { if (modern()) send(Net.SONG, d -> { d.writeUTF(title); d.writeUTF(artist); }); }
     void sendArt(byte[] jpeg) { if (modern() && jpeg.length <= Net.MAX_ART) send(Net.ART, d -> { d.writeInt(jpeg.length); d.write(jpeg); }); }
     void sendState(boolean playing) { if (modern()) send(Net.STATE, d -> d.writeBoolean(playing)); }
+    void sendEq(float[] gains) {
+        Peer p = peer;
+        if (p != null && p.withEq) send(Net.EQ, d -> { for (int i = 0; i < Equalizer.SIZE; i++) d.writeFloat(gains[i]); });
+    }
     private void dropQueuedAudio() { Peer p = peer; if (p != null) p.queue.removeIf(m -> m[0] == Net.PCM); }
 
     private final class Peer {
         final Socket socket;
         final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>(3000);
         volatile String name = "";
-        volatile boolean modern;
+        volatile boolean modern, withEq;
         Peer(Socket s) { socket = s; }
 
         void start() { new Thread(this::readLoop, "peer-in").start(); }
@@ -168,6 +173,7 @@ final class HostLink {
                     int b = in.readByte();
                     if (b > 0 && b <= 101 && peer == this) listener.onVolume((b - 1) / 100f);
                     if (b == Net.MODERN && peer == this) { modern = true; listener.onReady(); }
+                    if (b == Net.WITH_EQ && peer == this) { withEq = true; listener.onEqReady(); }
                     if (b >= Net.COMMAND && b <= Net.COMMAND + 2 && peer == this) listener.onCommand(b - Net.COMMAND);
                 }
             } catch (IOException ignored) {

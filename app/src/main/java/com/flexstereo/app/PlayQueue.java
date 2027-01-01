@@ -40,6 +40,21 @@ final class PlayQueue<T> {
         index = now == null ? -1 : items.indexOf(now);
     }
 
+    /** Puts back a queue from an earlier session, in the order it had. */
+    void restore(List<T> list, int at) { original = new ArrayList<>(list); items = new ArrayList<>(list); index = list.isEmpty() ? -1 : Math.max(0, Math.min(at, list.size() - 1)); }
+
+    /** The song that many places away, going round at the ends. */
+    T peek(int by) { return items.isEmpty() ? null : items.get(Math.floorMod(index + by, items.size())); }
+
+    void move(int from, int to) {
+        if (from == to || from < 0 || to < 0 || from >= items.size() || to >= items.size()) return;
+        items.add(to, items.remove(from));
+        if (!shuffle) original = new ArrayList<>(items);
+        if (index == from) index = to;
+        else if (from < index && to >= index) index--;
+        else if (from > index && to <= index) index++;
+    }
+
     boolean jump(int i) { if (i < 0 || i >= items.size()) return false; index = i; return true; }
 
     /** @param auto the song ended by itself. Returns false when playback should stop. */

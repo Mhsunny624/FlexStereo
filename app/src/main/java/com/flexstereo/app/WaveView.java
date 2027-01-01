@@ -23,7 +23,7 @@ final class WaveView extends View {
         for (int i = 0; i < n; i++) {
             float level = bars == null ? 0 : (float) Math.pow(Math.max(bars[i * 2], bars[i * 2 + 1]), 0.9);
             float h = Math.max(2.5f * d, level * (mid - d)), x = i * gap + (gap - w) / 2;
-            paint.setColor((i + 0.5f) / n <= progress ? Ui.ACCENT : 0x5CFFFFFF);
+            paint.setColor((i + 0.5f) / n <= progress ? Ui.GLOW : 0x5CFFFFFF);
             c.drawRoundRect(x, mid - h, x + w, mid + h, w / 2, w / 2, paint);
         }
     }

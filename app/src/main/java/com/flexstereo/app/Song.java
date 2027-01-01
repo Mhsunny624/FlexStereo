@@ -11,13 +11,16 @@ final class Song {
     Uri uri;
     String title, artist, album, folder;
 
+    @Override public boolean equals(Object o) { return o instanceof Song && ((Song) o).id == id; }
+    @Override public int hashCode() { return Long.hashCode(id); }
+
     private static String or(String s, String other) { return s == null || s.isEmpty() || s.equals("<unknown>") ? other : s; }
 
     static List<Song> loadAll(Context c) {
         List<Song> out = new ArrayList<>();
         try (Cursor q = c.getContentResolver().query(Media.EXTERNAL_CONTENT_URI,
                 new String[]{Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.DURATION, Media.DATE_ADDED, Media.DATA},
-                Media.IS_MUSIC + "!=0", null, null)) {
+                Media.IS_MUSIC + "!=0 OR " + Media.DATA + " LIKE '%/Download/%'", null, null)) {
             while (q != null && q.moveToNext()) {
                 Song s = new Song();
                 s.id = q.getLong(0);

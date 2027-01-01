@@ -25,6 +25,15 @@ public final class Updater extends BroadcastReceiver {
         catch (android.content.pm.PackageManager.NameNotFoundException e) { return 0; }
     }
 
+    private static long lastCheck;
+    /** Checks now and then, when the app is opened. */
+    static void checkSometimes(Context c) {
+        long now = SystemClock.elapsedRealtime();
+        if (available > 0 || lastCheck != 0 && now - lastCheck < 20 * 60_000) return;
+        lastCheck = now;
+        check(c);
+    }
+
     static synchronized void check(Context context) {
         if (busy) return;
         busy = true;

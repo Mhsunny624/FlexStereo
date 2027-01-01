@@ -8,6 +8,7 @@ import android.media.*;
 import android.media.session.*;
 import android.net.wifi.WifiManager;
 import android.os.*;
+import java.util.List;
 
 /** Keeps the audio and the connection alive while the screen is off. */
 public final class StereoService extends Service {
@@ -19,6 +20,7 @@ public final class StereoService extends Service {
     HostPlayer player;
     ClientLink client;
     AudioOut out;
+    AutoSync autoSync;
     private VolumeControl volume;
     private MediaSession session;
     private Song shownSong;
@@ -26,6 +28,8 @@ public final class StereoService extends Service {
     private boolean shownPlaying;
     private long shownPos = -10000, shownAt;
     private float appliedVolume = -1;
+    private float[] appliedEq;
+    private int ticks;
     private PowerManager.WakeLock wake;
     private WifiManager.WifiLock wifi;
     private WifiManager.MulticastLock multicast;
@@ -34,7 +38,12 @@ public final class StereoService extends Service {
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             if (client != null && client.ended) { startError = "The host phone disconnected."; stopSelf(); return; }
-            if (player != null) player.tick();
+            if (player != null) {
+                player.tick();
+                if (player.asleep) { exit(); return; }
+                if (player.playing && ++ticks % 25 == 0) savePlace();
+            }
+            if (client != null && client.eq != appliedEq) { appliedEq = client.eq; out.renderer.eq.set(appliedEq); }
             pollVolume();
             updateSession();
             handler.postDelayed(this, 200);
@@ -58,6 +67,7 @@ public final class StereoService extends Service {
                 @Override public void onJoined() { HostPlayer p = player; if (p != null) p.rejoin(); }
                 @Override public void onVolume(float v) { handler.post(() -> peerVolumeChanged(v)); }
                 @Override public void onReady() { handler.post(() -> tellPeer(true)); }
+                @Override public void onEqReady() { handler.post(() -> applyEq()); }
                 @Override public void onCommand(int c) { handler.post(() -> control(c == 0 ? "toggle" : c == 1 ? "next" : "previous")); }
             });
             player = new HostPlayer(this, hostLink);
@@ -77,6 +87,8 @@ public final class StereoService extends Service {
                 return START_NOT_STICKY;
             }
             out = new AudioOut(player);
+            applyEq();
+            autoSync = new AutoSync(this);
             startSession();
         } else {
             String a = intent.getStringExtra(ADDRESS);
@@ -179,6 +191,28 @@ public final class StereoService extends Service {
         player.sendSettings();
     }
 
+    /** Uses the saved equalizer settings on both phones. */
+    void applyEq() {
+        if (player == null || out == null) return;
+        Saved s = new Saved(this);
+        float[] g = s.eqOn() ? s.eq() : new float[Equalizer.SIZE];
+        out.renderer.eq.set(g);
+        hostLink.sendEq(g);
+    }
+
+    void refreshWidget() { Widget.update(this, shownSong, sessionArt, shownPlaying); }
+
+    void saveQueue() {
+        List<Song> l;
+        synchronized (player) { l = player.queue.items(); }
+        new Saved(this).saveQueue(l.size() > 3000 ? l.subList(0, 3000) : l);
+        savePlace();
+    }
+    private void savePlace() {
+        Song s = player.song();
+        if (s != null) new Saved(this).savePlace(s.id, player.testMode() == 0 ? player.positionMs() : 0);
+    }
+
     /** Stops the music, disconnects both phones and closes the app. */
     void exit() {
         for (ActivityManager.AppTask t : getSystemService(ActivityManager.class).getAppTasks()) t.finishAndRemoveTask();
@@ -253,6 +287,7 @@ public final class StereoService extends Service {
                         | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
                 .addCustomAction("exit", "Exit", R.drawable.ic_power)
                 .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, playing ? 1 : 0).build());
+        if (song != null) { if (changed) saveQueue(); else savePlace(); }
         if (changed) {
             sessionArt = null;
             if (song != null) new Saved(this).played(song.id);
@@ -262,11 +297,13 @@ public final class StereoService extends Service {
                 sendArt();
                 setMetadata(song);
                 showNotification();
+                Widget.update(this, shownSong, sessionArt, shownPlaying);
             });
             setMetadata(song);
         }
         tellPeer(changed);
         showNotification();
+        Widget.update(this, song, sessionArt, playing);
     }
 
     private void setMetadata(Song s) {
@@ -303,6 +340,7 @@ public final class StereoService extends Service {
 
     @Override public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (player != null) { savePlace(); Widget.update(this, shownSong, sessionArt, false, false); }
         if (instance == this) {
             instance = null;
             unregisterReceiver(noisy);

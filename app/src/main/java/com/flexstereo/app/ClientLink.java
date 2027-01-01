@@ -21,13 +21,17 @@ final class ClientLink {
     /** The host closed the session, so there is nothing to reconnect to. */
     volatile boolean ended;
     private volatile DataOutputStream commands;
-    private final String name, fixedAddress;
+    /** Equalizer settings from the host. */
+    volatile float[] eq = new float[Equalizer.SIZE];
+    private final String name;
+    private volatile String address;
     private volatile boolean running = true;
     private volatile Socket socket;
     private volatile DatagramSocket search, ping;
 
-    /** @param address host IP, or empty to search for it */
-    ClientLink(String name, String address) { this.name = name; fixedAddress = address; }
+    /** @param address host address, or several separated by commas; searches as well */
+    ClientLink(String name, String address) { this.name = name; this.address = address; }
+    void setAddress(String a) { address = a; Net.close(search); }
 
     void reportVolume(float v) { report.set(Math.round(v * 100)); }
 
@@ -46,15 +50,20 @@ final class ClientLink {
     private void loop() {
         while (running) {
             try {
-                InetAddress host;
-                if (fixedAddress.isEmpty()) {
-                    status = "Searching for the host…";
-                    host = find();
-                } else host = InetAddress.getByName(fixedAddress);
+                for (String a : address.split(",")) {
+                    if (a.isEmpty() || !running) continue;
+                    status = "Connecting…";
+                    try { session(InetAddress.getByName(a)); } catch (IOException ignored) { }
+                    stream = null;
+                    commands = null;
+                }
+                if (!running) break;
+                status = "Searching for the host…";
+                InetAddress host = find();
                 status = "Connecting…";
                 session(host);
             } catch (IOException e) {
-                if (running) status = "Can't reach the host. Trying again…";
+                if (running) status = "Searching for the host…";
             }
             stream = null;
             commands = null;
@@ -67,6 +76,7 @@ final class ClientLink {
         try (DatagramSocket s = new DatagramSocket(null)) {
             search = s;
             s.setReuseAddress(true);
+            s.setSoTimeout(6000);
             s.bind(new InetSocketAddress(Net.BEACON));
             byte[] b = new byte[256];
             while (running) {
@@ -91,6 +101,7 @@ final class ClientLink {
             title = artist = null;
             art = null;
             write(out, Net.MODERN);
+            write(out, Net.WITH_EQ);
             commands = out;
             clock.reset();
             volume = -1;
@@ -164,6 +175,12 @@ final class ClientLink {
                     byte[] b = new byte[n];
                     in.readFully(b);
                     art = b;
+                    break;
+                }
+                case Net.EQ: {
+                    float[] g = new float[Equalizer.SIZE];
+                    for (int i = 0; i < g.length; i++) g[i] = in.readFloat();
+                    eq = g;
                     break;
                 }
                 case Net.BYE: ended = true; running = false; return;

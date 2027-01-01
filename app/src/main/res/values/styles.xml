@@ -5,5 +5,20 @@
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
     </style>
+    <style name="AppTheme.Day" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#0B7468</item>
+        <item name="android:windowBackground">@color/day</item>
+        <item name="android:statusBarColor">@color/day</item>
+        <item name="android:navigationBarColor">@color/day</item>
+    </style>
+    <style name="Teal" parent=""><item name="android:colorAccent">#5EC8B8</item></style>
+    <style name="Blue" parent=""><item name="android:colorAccent">#8FB8FF</item></style>
+    <style name="Pink" parent=""><item name="android:colorAccent">#F28FA6</item></style>
+    <style name="Lime" parent=""><item name="android:colorAccent">#D6E46A</item></style>
+    <style name="DayTeal" parent=""><item name="android:colorAccent">#0B7468</item></style>
+    <style name="DayBlue" parent=""><item name="android:colorAccent">#2C5BC0</item></style>
+    <style name="DayPink" parent=""><item name="android:colorAccent">#B03358</item></style>
+    <style name="DayLime" parent=""><item name="android:colorAccent">#5A6800</item></style>
     <color name="bg">#0C1513</color>
+    <color name="day">#F1F6F4</color>
 </resources>
