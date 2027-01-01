@@ -960,6 +960,7 @@ final class HostScreen {
                 : !loaded ? "No access to your music yet. Allow \"Music and audio\" for FlexStereo in Android settings."
                 : open != null ? "This playlist is empty. Tap the three dots beside a song to add it." : "No songs found. Copy some music to this phone, then pull down to refresh.");
         Ui.show(empty, page != HOME && rows.isEmpty());
+        tabs.post(() -> { View t = tabBar.getChildAt(tab); if (t != null) tabs.smoothScrollTo(t.getLeft() - ui.dp(60), 0); });
         adapter.notifyDataSetChanged();
         covers.notifyDataSetChanged();
         showHome();
