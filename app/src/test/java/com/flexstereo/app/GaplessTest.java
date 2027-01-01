@@ -107,8 +107,9 @@ public class GaplessTest {
             Resampler c = new Resampler(r[0], r[1]);
             List<Short> out = new ArrayList<>();
             for (int at = 0; at < r[0]; at += 1000) {
-                short[] in = new short[2000];
-                for (int i = 0; i < 1000; i++) in[i * 2] = in[i * 2 + 1] = (short) Math.round(10000 * Math.sin(2 * Math.PI * 1000 * (at + i) / r[0]));
+                int count = Math.min(1000, r[0] - at);
+                short[] in = new short[count * 2];
+                for (int i = 0; i < count; i++) in[i * 2] = in[i * 2 + 1] = (short) Math.round(10000 * Math.sin(2 * Math.PI * 1000 * (at + i) / r[0]));
                 for (short v : c.run(in)) out.add(v);
             }
             for (short v : c.end()) out.add(v);

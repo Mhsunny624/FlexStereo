@@ -132,6 +132,8 @@ public class ScreensTest {
         tap("Albums"); shot(tag + "-albums");
         tap("Open player"); idle(600); see("Show lyrics"); shot(tag + "-player");
         tap("Next"); idle(600); see("Copper Rain"); tap("Previous"); idle(600); see("Blue Harbour");
+        Bitmap cover = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888); cover.eraseColor(0xFF7A2BD0);
+        java.lang.reflect.Method paint = HostScreen.class.getDeclaredMethod("setTint", Bitmap.class); paint.setAccessible(true); paint.invoke(h, cover); shot(tag + "-tint");
         tap("Show lyrics"); shot(tag + "-lyrics"); tap("Hide lyrics");
         tap("Play queue"); shot(tag + "-queue"); tap("Close");
         HostPages.sleep(h); idle(300); shot(tag + "-sleep"); tap("30 minutes"); see("Stops in 30 minutes");
