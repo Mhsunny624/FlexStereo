@@ -90,7 +90,7 @@ final class HostScreen {
     Button updateButton;
     // Speakers page and other sheets
     private Dialog sheet;
-    private Button clicks, sides, autoButton;
+    private Button clicks, sides, autoButton, touchButton;
     private Blob autoBlob;
     /** Colour of the player's controls. */
     private int tint = Ui.GLOW;
@@ -224,6 +224,7 @@ final class HostScreen {
         list.addHeaderView(buildHead(), null, false);
         list.setAdapter(adapter);
         list.setOnItemClickListener((l, v, i, id) -> { if (i >= 1) tapRow(i - 1); });
+        list.setOnTouchListener(new SwipeRows(ui, list, i -> i >= 1 && i <= rows.size() && rows.get(i - 1) instanceof Song ? (Song) rows.get(i - 1) : null, this::queue));
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView v, int state) { }
             @Override public void onScroll(AbsListView v, int first, int count, int all) { shrinkHead(first); }
@@ -639,13 +640,16 @@ final class HostScreen {
 
     // ---- Automatic sync ----
 
-    private void startAutoSync() {
+    private boolean touchingUp;
+    private void startAutoSync(boolean music) {
+        touchingUp = music;
+        if (music && (!p.playing || p.testMode() != 0)) { Toast.makeText(a, "Play a song first", Toast.LENGTH_SHORT).show(); return; }
         if (!service.hostLink.connected()) { Toast.makeText(a, "Connect another phone first", Toast.LENGTH_SHORT).show(); return; }
         if (a.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) microphone(true);
         else a.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 2);
     }
     void microphone(boolean allowed) {
-        if (allowed) { service.requestFocus(); autoSync.start(); }
+        if (allowed) { if (touchingUp) autoSync.touchUp(); else { service.requestFocus(); autoSync.start(); } }
         else Toast.makeText(a, "FlexStereo needs the microphone to hear the speakers", Toast.LENGTH_LONG).show();
         refresh();
     }
@@ -1496,7 +1500,8 @@ final class HostScreen {
         c.addView(separate, ui.wide(56, 10));
 
         autoText = ui.text("", 15, Ui.DIM);
-        autoButton = ui.button("Sync automatically", v -> startAutoSync());
+        autoButton = ui.button("Sync automatically", v -> startAutoSync(false));
+        touchButton = ui.button("Touch up while music plays", v -> startAutoSync(true));
         autoButton.setTextColor(Ui.ON_ACCENT);
         autoButton.setBackground(ui.round(Ui.ACCENT, 18));
         LinearLayout auto = ui.column();
@@ -1511,7 +1516,7 @@ final class HostScreen {
         autoBar = new Wavy(a, Ui.ACCENT, Ui.BUTTON, 0.07f);
         autoLevels = ui.column();
         levelsOf = null;
-        auto.addView(says); auto.addView(autoBar, ui.wide(24, 8)); auto.addView(autoLevels, ui.wide(-2, 4)); auto.addView(autoButton, ui.wide(54, 10));
+        auto.addView(says); auto.addView(autoBar, ui.wide(24, 8)); auto.addView(autoLevels, ui.wide(-2, 4)); auto.addView(autoButton, ui.wide(54, 10)); auto.addView(touchButton, ui.wide(54, 8));
         c.addView(auto, ui.wide(-2, 10));
         Switch match = ui.toggle("Match the speakers' loudness", p.matchLoudness);
         match.setOnCheckedChangeListener((v, on) -> { p.matchLoudness = on; service.saveSettings(); });
@@ -1710,6 +1715,7 @@ final class HostScreen {
         if (autoSync.busy) autoBar.set(autoSync.progress);
         Ui.put(autoButton, autoSync.busy ? "Listening…" : "Sync automatically");
         autoButton.setEnabled(!autoSync.busy);
+        Ui.show(touchButton, !autoSync.busy && !fresh && autoSync.canTouchUp());
         autoButton.setAlpha(autoSync.busy ? 0.5f : 1);
         Ui.put(detail, MainActivity.sync(service));
         Ui.put(clicks, test == HostPlayer.CLICKS ? "Stop clicks" : "Sync clicks");

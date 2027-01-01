@@ -237,6 +237,50 @@ public class ScreensTest {
         assertEquals(0, Tint.of(grey)); assertEquals(0, Tint.of(null));
     }
 
+    private void finger(View v, int action, float x, float y, long at) {
+        MotionEvent e = MotionEvent.obtain(1000, 1000 + at, action, x, y, 0);
+        v.dispatchTouchEvent(e); e.recycle(); idle(16);
+    }
+    private void swipe(ListView l, String title, float by, String picture) throws Exception {
+        View row = see(title);
+        while (row.getParent() != l) row = (View) row.getParent();
+        float x = l.getWidth() / 2f, y = row.getTop() + row.getHeight() / 2f;
+        finger(l, MotionEvent.ACTION_DOWN, x, y, 0);
+        for (int i = 1; i <= 8; i++) finger(l, MotionEvent.ACTION_MOVE, x + by * i / 8, y, i * 16);
+        if (picture != null) shot(picture);
+        finger(l, MotionEvent.ACTION_UP, x + by, y, 200);
+        idle(500);
+        assertEquals(0, row.getTranslationX(), 0);
+    }
+    @Test public void swipingQueuesSongs() throws Exception {
+        start("host");
+        HostScreen h = host();
+        List<Song> all = songs();
+        h.use(all); idle(300);
+        h.p.restore(new ArrayList<>(all.subList(0, 2)), 0, 0); idle(500);
+        tap("Library"); tap("Songs");
+        java.lang.reflect.Field f = HostScreen.class.getDeclaredField("list"); f.setAccessible(true);
+        ListView l = (ListView) f.get(h);
+        float d = c.get().getResources().getDisplayMetrics().density;
+        swipe(l, "Night Ferry", 30 * d, null); // not far enough
+        assertEquals(2, h.p.queue.items().size());
+        swipe(l, "Night Ferry", 120 * d, "swipe-right");
+        assertEquals(3, h.p.queue.items().get(1).id); assertEquals(3, h.p.queue.items().size());
+        swipe(l, "Night Ferry", -120 * d, "swipe-left");
+        assertEquals(4, h.p.queue.items().size()); assertEquals(3, h.p.queue.items().get(3).id);
+        assertEquals(1, h.p.song().id);
+    }
+    @Test public void touchUpIsOfferedWhenSynced() throws Exception {
+        start("host");
+        HostScreen h = host();
+        h.use(songs());
+        join("Galaxy A54", "a", "Bose Flex 2"); idle(600);
+        h.showSpeakers(); idle(300);
+        assertNull(find(top(), x -> x instanceof TextView && ((TextView) x).getText().toString().startsWith("Touch up")));
+        h.p.phones().get(1).synced = true; idle(600);
+        see("Touch up while music plays"); shot("touch-up");
+    }
+
     @Test public void carriesOnFromLastTime() throws Exception {
         prefs.edit().putString("queue", "3,2,1").putLong("queueSong", 2).putLong("queueMs", 61000).commit();
         start("host");
