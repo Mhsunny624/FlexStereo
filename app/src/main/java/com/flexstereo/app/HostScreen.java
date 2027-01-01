@@ -65,7 +65,7 @@ final class HostScreen {
     final Saved saved;
     private FrameLayout artBox;
     private ArtView sideArt;
-    private Bitmap loaded;
+    private Bitmap bigCover;
     private boolean sliding;
     private int sideWay;
     private HorizontalScrollView tabs;
@@ -502,13 +502,13 @@ final class HostScreen {
             prepareSide(way);
             if (!dragged) sideArt.setTranslationX(way * w);
             sliding = true;
-            loaded = null;
+            bigCover = null;
             ArtView from = art, to = sideArt;
             from.animate().translationX(-way * w).setDuration(260).start();
             to.animate().translationX(0).setDuration(260).withEndAction(() -> {
                 if (from != art) return;
                 sliding = false;
-                from.setArt(loaded);
+                from.setArt(bigCover);
                 from.setTranslationX(0);
                 to.setVisibility(View.GONE);
                 sideWay = 0;
@@ -622,7 +622,7 @@ final class HostScreen {
         ArtView small = miniArt, big = art;
         Backdrop back = backdrop;
         Art.load(a, s, 160, b -> { if (shown == s) small.setArt(b); });
-        Art.load(a, s, 900, b -> { if (shown == s) { loaded = b; if (!sliding) big.setArt(b); back.setArt(b); } });
+        Art.load(a, s, 900, b -> { if (shown == s) { bigCover = b; if (!sliding) big.setArt(b); back.setArt(b); } });
         if (lyricsOpen) loadLyrics();
         if (page == HOME) root.postDelayed(this::showHome, 400); // after it has joined the recently played songs
     }
