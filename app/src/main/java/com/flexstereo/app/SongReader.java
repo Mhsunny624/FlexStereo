@@ -28,7 +28,8 @@ final class SongReader implements HostPlayer.Reader {
     }
 
     /** Jumps to another place in the song. */
-    void seek(long ms) {
+    void seek(long ms) throws IOException {
+        if (out == null) next(); // clearing a decoder that has given nothing yet makes it forget how the song is packed
         ex.seekTo(ms * 1000, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
         codec.flush();
         fed = ended = false;
