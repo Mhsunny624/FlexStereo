@@ -82,7 +82,16 @@ public class ScreensTest {
     }
     private void tap(String s) {
         View v = see(s);
-        while (!v.hasOnClickListeners() && v.getParent() instanceof View) v = (View) v.getParent();
+        while (!v.hasOnClickListeners() && v.getParent() instanceof View) {
+            if (v.getParent() instanceof AdapterView) {
+                AdapterView<?> l = (AdapterView<?>) v.getParent();
+                int i = l.getPositionForView(v);
+                assertTrue("can't tap row: " + s, l.performItemClick(v, i, i));
+                idle(700);
+                return;
+            }
+            v = (View) v.getParent();
+        }
         assertTrue("can't tap: " + s, v.performClick());
         idle(700);
     }
@@ -115,7 +124,7 @@ public class ScreensTest {
         tap("Playlists"); see("New playlist"); tap("New playlist");
         ((EditText) find(top(), v -> v instanceof EditText)).setText("Road trip");
         ((android.app.AlertDialog) ShadowDialog.getLatestDialog()).getButton(-1).performClick(); idle(400);
-        tap("Road trip".equals("") ? "" : "Songs"); h.saved.savePlaylists(new LinkedHashMap<>(Map.of("Road trip", new ArrayList<>(List.of(1L, 3L, 4L)))));
+        see("Road trip"); tap("Songs"); h.saved.savePlaylists(new LinkedHashMap<>(Map.of("Road trip", new ArrayList<>(List.of(1L, 3L, 4L)))));
         tap("Playlists"); see("Road trip"); shot(tag + "-playlists");
         ListView list = (ListView) find(top(), v -> v instanceof ListView);
         list.performItemClick(list.getChildAt(2), 2, 2); idle(500); see("Shuffle"); shot(tag + "-playlist"); tap("Back");
