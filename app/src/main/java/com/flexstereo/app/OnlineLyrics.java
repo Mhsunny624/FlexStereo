@@ -9,7 +9,7 @@ import org.json.*;
 
 /** Looks up lyrics on lrclib.net, a free and open lyrics collection, and keeps what it finds on this phone. */
 final class OnlineLyrics {
-    private static final String SITE = "https://lrclib.net/api/", AGENT = "FlexStereo (https://github.com/Mhsunny624/FlexStereo)";
+    private static final String SITE = "https://lrclib.net/api/", AGENT = "FlexStereo/1.0 (https://github.com/Mhsunny624/FlexStereo)";
     private static final String EXTRAS = "(?i)\\s*[(\\[][^)\\]]*\\b(official|video|audio|lyrics?|lyrical|visuali[sz]er|hd|hq|4k|remaster(ed)?|full song|mv|m/v)\\b[^)\\]]*[)\\]]";
     /** Songs that weren't found since the app was opened. */
     private static final Set<String> missing = Collections.synchronizedSet(new HashSet<>());
