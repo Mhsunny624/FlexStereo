@@ -195,7 +195,7 @@ public class ScreensTest {
         ClientLink b = join("Pixel 8", "b", "JBL Go"), c4 = join("Galaxy S21", "c", "");
         assertEquals(4, h.p.phones().size()); shot("speakers-4");
         assertEquals(List.of(0, 1, 0, 1), h.p.phones().stream().map(x -> x.channel).collect(java.util.stream.Collectors.toList()));
-        h.service.setSide(h.p.phones().get(2), Phone.BOTH); tap("Set each speaker separately"); tap("Fine-tune the sync"); shot("speakers-4-apart");
+        h.service.setSide(h.p.phones().get(2), Phone.BOTH); ((Switch) see("Set each speaker separately")).toggle(); idle(500); tap("Fine-tune the sync"); shot("speakers-4-apart");
         h.p.phones().get(1).offset = -40.5; h.service.saveTuning(); Thread.sleep(300);
         assertEquals(0, a.delayMs, 0); assertEquals(40.5, b.delayMs, 0.001); assertEquals(40.5, h.p.delayMs(), 0.001); assertEquals(Phone.BOTH, b.channel);
         a.stop(); Thread.sleep(400); idle(600); see("Add another phone (3 of 4)");
