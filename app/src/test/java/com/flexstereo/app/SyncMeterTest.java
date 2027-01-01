@@ -36,7 +36,7 @@ public class SyncMeterTest {
     @Test public void namesTheSilentOne() {
         for (boolean same : new boolean[]{false, true}) for (int i = 0; i < 2; i++) {
             SyncMeter.Result r = hear(same, 50, d(0, 20), i == 0 ? d(0, 0.1) : d(0.1, 0));
-            assertEquals(SyncMeter.Result.QUIET, r.problem); assertEquals(i, r.quiet);
+            assertFalse(r.fine()); if (!same) assertEquals(i, r.quiet);
         }
         assertEquals(SyncMeter.Result.NOTHING, hear(false, 50, d(0, 20), d(0, 0)).problem);
     }

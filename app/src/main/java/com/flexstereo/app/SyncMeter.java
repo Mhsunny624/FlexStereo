@@ -95,11 +95,13 @@ final class SyncMeter {
         return r;
     }
 
-    /** All speakers play the same sound, one after the other. */
+    /** All speakers play the same sound, one after the other, and are already nearly in step. */
     private static int inTurn(double[] h, int slot, double[] at, Result r) {
-        int phones = at.length, start = 0, near = LOW / 12, heard = 0;
+        int phones = at.length, top = 0, start = 0, near = LOW * 6 / 100, heard = 0;
+        for (int k = 0; k < h.length; k++) if (h[k] > h[top]) top = k;
         double best = -Double.MAX_VALUE;
-        for (int s = 0; s < h.length; s += LOW / 50) { // the start that explains every turn, and the empty one
+        for (int turn = 0; turn < phones; turn++) { // whose turn the loudest was, judging by the others and the empty one
+            int s = top - turn * slot;
             double sum = 0;
             for (int i = 0; i < phones; i++) sum += Math.sqrt(largest(h, s + i * slot, near));
             sum -= Math.sqrt(largest(h, s + phones * slot, near)) * 2;
@@ -107,7 +109,7 @@ final class SyncMeter {
         }
         double floor = 0;
         for (int i = -near; i <= near; i++) floor += at(h, start + phones * slot + i) / (2 * near + 1);
-        for (int i = 0; i < phones; i++) if (take(h, start + i * slot, LOW / 8, null, floor, i, at, r)) heard++;
+        for (int i = 0; i < phones; i++) if (take(h, start + i * slot, near, null, floor, i, at, r)) heard++;
         return heard;
     }
 
